@@ -14,7 +14,7 @@ in a new agent chat with one press. Phases run with the `rpi` skill; the PR step
   prompt it sends (`/rpi research <dir>; flow: …`, `/rpi implement <dir>`, `/describe-pr`).
 - **Status bar** `RPI ▶ <phase>`: press it to start that phase.
 - **Shortcut** `Mod+Alt+N`, or the palette command *RPI Runner: Start next phase*.
-- **Auto-advance** (off by default, per workspace): once the document for research questions or
+- **Auto-advance** (on by default, per workspace): once the document for research questions or
   research is saved, and either its chat reports done or the document has gone 30 s unchanged,
   the next phase starts by itself. Every later phase ends with your sign-off, so it always waits
   for a press.

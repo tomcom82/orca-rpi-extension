@@ -42,6 +42,8 @@ declare module 'orca' {
     'runner.configure': { input: RunnerConfig; output: RunnerState }
     /** Starts the next phase in a new agent chat. */
     'runner.start': { input: { task?: string }; output: { started: string; state: RunnerState } }
+    /** Opens a document of the current task directory in an Orca tab. */
+    'runner.open': { input: { file: string }; output: null }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when the state may have changed. */

@@ -1,5 +1,5 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses.
-import { assert, mockHost, mount, test } from 'orca/testing'
+import { assert, hostError, mockHost, mount, test } from 'orca/testing'
 import type { RunnerState } from './protocol'
 import * as panel from './panel'
 
@@ -50,6 +50,40 @@ test('starts the next phase and shows what it sent', async () => {
   assert.ok(view.find({ text: 'Started Research in a new chat.' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('opens a document from its link', async () => {
+  const opened: unknown[] = []
+  const host = mockHost({
+    requests: {
+      'runner.state': () => STATE,
+      'runner.open': (input) => {
+        opened.push(input)
+        return null
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ text: '02-research-questions-retries.md' })
+  assert.deepEqual(opened, [{ file: '02-research-questions-retries.md' }])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('shows why a document could not open', async () => {
+  const host = mockHost({
+    requests: {
+      'runner.state': () => STATE,
+      'runner.open': () => {
+        throw hostError('action_failed', 'No Orca window is open.')
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ text: '02-research-questions-retries.md' })
+  assert.ok(view.find({ type: 'Callout', text: /No Orca window is open\./ }))
   await view.unmount()
 })
 

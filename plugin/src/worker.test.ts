@@ -61,7 +61,8 @@ function host(settings: Record<string, string> = {}) {
           { id: 'ws-1', kind: 'worktree', name: 'Retries', path: root, branch: 'refs/heads/feature/retries', hostId: 'local' }
         ],
         truncated: false
-      }
+      },
+      'editor.open': { opened: true }
     }
   })
 }
@@ -77,6 +78,7 @@ test('finds the task directory and the next phase', async () => {
     state.next?.prompt,
     '/rpi research .agents/artifacts/feature-retries; flow: design discussion then outline then implement'
   )
+  assert.equal(state.autoAdvance, true)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
@@ -90,6 +92,25 @@ test('also finds older HumanLayer task directories', async () => {
   const state = await worker.request('runner.state')
   assert.equal(state.taskDir, '.humanlayer/tasks/feature-retries')
   assert.equal(state.taskDirs.length, 3)
+  await worker.deactivate()
+})
+
+test('opens a task document in an editor tab', async () => {
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  await worker.request('runner.open', { file: '02-research-questions-retries.md' })
+  assert.deepEqual(worker.host.callsOf('editor.open'), [
+    { workspaceId: 'ws-1', path: '.agents/artifacts/feature-retries/02-research-questions-retries.md' }
+  ])
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('refuses a file that is not a task document', async () => {
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  await assert.rejects(worker.request('runner.open', { file: '../secret.md' }),
+    (error) => (error as { code?: string }).code === 'action_failed'
+  )
+  assert.deepEqual(worker.host.callsOf('editor.open'), [])
   await worker.deactivate()
 })
 
