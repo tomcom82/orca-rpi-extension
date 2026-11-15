@@ -4,6 +4,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
 import { access, readdir, stat } from 'node:fs/promises'
+import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 import type { RunnerConfig, RunnerState } from './protocol'
 import { describeFlow, findWorkflow, phaseById, progress, SIGIL, WORKFLOWS } from './workflows'
@@ -11,11 +12,17 @@ import { describeFlow, findWorkflow, phaseById, progress, SIGIL, WORKFLOWS } fro
 /** Where task directories live: the `rpi` skill's, then older HumanLayer tasks. */
 const ROOTS = ['.agents/artifacts', '.humanlayer/tasks']
 const STATUS_ITEM = 'next-phase'
-const ORCA_CANDIDATES = [
-  '/Applications/Orca.app/Contents/Resources/bin/orca',
-  '/opt/homebrew/bin/orca',
-  '/usr/local/bin/orca'
-]
+
+/** Where Orca installs its CLI, in lookup order. */
+function candidatesFor(os: string, home: string): string[] {
+  if (os === 'linux') {
+    return [
+      join(home, '.local/bin/orca-ide'),
+      ...['/opt/Orca', '/opt/orca-ide', '/opt/orca'].map((root) => `${root}/resources/bin/orca-ide`)
+    ]
+  }
+  return ['/Applications/Orca.app/Contents/Resources/bin/orca', '/opt/homebrew/bin/orca', '/usr/local/bin/orca']
+}
 
 type Workspace = { id: string; name: string; path: string; branch: string | null }
 
@@ -53,7 +60,7 @@ export const cli = {
     return new Promise((resolve, reject) => {
       execFile(file, args, { timeout: 60_000 }, (error, stdout, stderr) => {
         // The CLI prints its JSON error on stdout and exits non-zero; let the caller read it.
-        if (error && !stdout) reject(new Error(stderr.trim() || error.message))
+        if (error && !stdout) reject(Object.assign(new Error(stderr.trim() || error.message), { code: error.code }))
         else resolve(stdout)
       })
     })
@@ -69,10 +76,27 @@ export const clock = {
   }
 }
 
+/** The OS and home directory; tests replace them. */
+export const system = { platform, homedir }
+
 const shortBranch = (branch: string | null | undefined) => (branch ?? '').replace(/^refs\/heads\//, '')
 
 function failure(message: string): Error {
   return Object.assign(new Error(message), { code: 'action_failed' })
+}
+
+const SET_PATH = 'Set "orca CLI path" in the plugin settings.'
+
+/** The CLI's JSON reply, or a failed one naming `file` when it printed something else. */
+function parseReply(file: string, stdout: string): { ok?: boolean; error?: { message?: string } } {
+  try {
+    return JSON.parse(stdout)
+  } catch {
+    const first = stdout.trim().split('\n')[0].slice(0, 80)
+    const quote = first ? ` ("${first}")` : ''
+    const message = `${file} did not answer like the Orca CLI${quote}. ${SET_PATH}`
+    return { ok: false, error: { message } }
+  }
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -250,8 +274,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function orcaPath(): Promise<string> {
     const configured = await orca.settings.get('orcaPath')
     if (typeof configured === 'string' && configured.trim()) return configured.trim()
-    for (const candidate of ORCA_CANDIDATES) if (await exists(candidate)) return candidate
-    return 'orca'
+    const os = system.platform()
+    for (const candidate of candidatesFor(os, system.homedir())) if (await exists(candidate)) return candidate
+    // On Linux, bare `orca` is usually the GNOME screen reader.
+    return os === 'linux' ? 'orca-ide' : 'orca'
   }
 
   /** Starts the next phase of `ws` and answers its title. */
@@ -277,11 +303,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     args.push('--prompt', next.prompt, '--surface', surface, '--json')
     if ((await orca.settings.get('focus')) !== false) args.push('--focus')
 
+    const file = await orcaPath()
     let answer: { ok?: boolean; error?: { message?: string } }
     try {
-      answer = JSON.parse(await cli.run(await orcaPath(), args))
+      answer = parseReply(file, await cli.run(file, args))
     } catch (error) {
-      answer = { ok: false, error: { message: (error as Error).message } }
+      const { message, code } = error as Error & { code?: unknown }
+      const missing = `${file} was not found. ${SET_PATH}`
+      answer = { ok: false, error: { message: code === 'ENOENT' ? missing : message } }
     }
     if (!answer.ok) {
       // Undo the record so the button offers the same phase again.
