@@ -49,7 +49,7 @@ const POLL_MS = 5_000
 let stopPolling: (() => void) | null = null
 
 const DEFAULT_CONFIG: WorkspaceConfig = {
-  autoAdvance: false,
+  autoAdvance: true,
   task: '',
   launched: {}
 }

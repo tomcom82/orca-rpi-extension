@@ -78,6 +78,7 @@ test('finds the task directory and the next phase', async () => {
     state.next?.prompt,
     '/rpi research .agents/artifacts/feature-retries; flow: design discussion then outline then implement'
   )
+  assert.equal(state.autoAdvance, true)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
