@@ -1,0 +1,91 @@
+{
+  "manifestVersion": 2,
+  "id": "rpi-runner",
+  "name": "RPI Runner",
+  "version": "0.1.0",
+  "description": "Pick a workflow such as RPI and start its next phase in a new agent chat with one press, or let it advance on its own.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "rpi-runner",
+        "title": "RPI Runner",
+        "icon": "rocket",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "startNext",
+        "title": "RPI Runner: Start next phase",
+        "when": "workspace"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "startNext",
+        "key": "Mod+Alt+N",
+        "when": "workspace"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "next-phase",
+        "text": "RPI",
+        "icon": "play",
+        "tooltip": "Start the next workflow phase",
+        "command": "startNext"
+      }
+    ],
+    "events": [
+      { "on": "workspace.changed" },
+      { "on": "agent.status.changed" }
+    ],
+    "settings": [
+      {
+        "key": "agent",
+        "title": "Agent",
+        "description": "Agent that runs each phase.",
+        "type": "string",
+        "default": "claude",
+        "enum": ["claude", "codex"],
+        "enumLabels": ["Claude Code", "Codex"]
+      },
+      {
+        "key": "surface",
+        "title": "Open phases as",
+        "type": "string",
+        "default": "chat",
+        "enum": ["chat", "terminal"],
+        "enumLabels": ["Chat", "Terminal"]
+      },
+      {
+        "key": "focus",
+        "title": "Switch to the new chat",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "orcaPath",
+        "title": "orca CLI path",
+        "description": "Leave empty to find it in Orca.app or Homebrew.",
+        "type": "string",
+        "default": "",
+        "placeholder": "/Applications/Orca.app/Contents/Resources/bin/orca"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" }
+  ]
+}

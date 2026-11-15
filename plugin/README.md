@@ -1,0 +1,52 @@
+# RPI Runner
+
+Start the next phase of a [HumanLayer skills workflow](https://docs.humanlayer.com/guide/skills-workflows)
+in a new agent chat with one press. Phases run with the `rpi` skill; the PR step runs `describe-pr`.
+
+| Workflow | Phases |
+| --- | --- |
+| RPI | research questions → research → design discussion → structure outline → implement → PR |
+| PRD-Oriented | research questions → research → PRD → TDD → structure outline → implement → PR |
+| Oneshot | implement (from the task) → PR |
+
+- **Panel** (rocket icon, right sidebar): pick the workflow and the task directory. It lists the
+  phases with the documents found for each and a **Start <phase>** button showing the exact
+  prompt it sends (`/rpi research <dir>; flow: …`, `/rpi implement <dir>`, `/describe-pr`).
+- **Status bar** `RPI ▶ <phase>`: press it to start that phase.
+- **Shortcut** `Mod+Alt+N`, or the palette command *RPI Runner: Start next phase*.
+- **Auto-advance** (off by default, per workspace): once the document for research questions or
+  research is saved, and either its chat reports done or the document has gone 30 s unchanged,
+  the next phase starts by itself. Every later phase ends with your sign-off, so it always waits
+  for a press.
+
+## How it decides the next phase
+
+The worker reads `<workspace>/.agents/artifacts/<task>/` and `<workspace>/.humanlayer/tasks/<task>/`
+for `NN-<kind>-*.md` (or `YYYY-MM-DD-<kind>.md`). A phase is done when its document exists
+(`research-questions`, `research`, `design-discussion`, `prd` or `product-requirements`, `tdd` or
+`tech-design`, `structure-outline` or `outline`); implement and PR write no such document, so they
+count as done once started. The next phase is the one after the furthest done phase in the chosen
+workflow, so skipping ahead never sends you back. The task directory defaults to the branch's
+(`feature/x` → `.agents/artifacts/feature-x`, then `.humanlayer/tasks/feature-x`), then the
+newest; "New task" asks for a description and lets the skill pick the directory.
+
+Each phase starts as `orca agent launch --surface chat --prompt "/rpi …"`: the plugin host API can
+only start agents in terminals, so the worker runs the `orca` CLI. The agent needs the `rpi` and
+`describe-pr` skills installed. Settings → Plugins → RPI Runner picks the agent (Claude Code, or
+Codex, which gets `$rpi` and `$describe-pr`), chat or terminal, whether to switch to the new chat,
+and the CLI path.
+
+## Adding a workflow
+
+Add a `Workflow` to `WORKFLOWS` in `src/workflows.ts` with its phase ids in order, adding any new
+phase to `PHASES` (title, a `doc` pattern for the document that marks it done, the prompt that
+starts it, and `autoAdvance` when it needs no sign-off). The panel and worker pick it up as is.
+
+## Develop
+
+```sh
+orca plugin test .            # src/*.test.ts(x) in Node
+orca plugin check .           # renders the panel with the worker per src/panel.check.ts
+npx -p typescript tsc -p .    # type-check (src/node.d.ts covers the Node APIs used)
+orca plugin dev watch .       # load into Orca; needs --approve <fingerprint> the first time
+```
