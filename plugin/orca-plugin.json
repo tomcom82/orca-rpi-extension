@@ -83,6 +83,7 @@
   },
   "capabilities": [
     { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
     { "kind": "agent:read" },
     { "kind": "storage:own" },
     { "kind": "settings:own" },

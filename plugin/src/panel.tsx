@@ -8,6 +8,7 @@ import {
   EmptyState,
   Heading,
   IconButton,
+  Link,
   List,
   ListItem,
   plugin,
@@ -56,6 +57,16 @@ async function run(action: () => Promise<RunnerState>): Promise<void> {
   }
 }
 
+/** Opens a task document in an Orca tab; it answers no state, so only `error` changes. */
+async function open(file: string): Promise<void> {
+  set(error, null)
+  try {
+    await plugin.request('runner.open', { file })
+  } catch (e) {
+    set(error, (e as Error).message)
+  }
+}
+
 const configure = (config: RunnerConfig) => run(() => plugin.request('runner.configure', config))
 
 async function start(): Promise<void> {
@@ -86,10 +97,13 @@ function Phases({ s }: { s: RunnerState }) {
           title={p.title}
           icon={ICONS[p.status]}
           current={p.status === 'next'}
-          description={
-            p.docs.length ? p.docs[p.docs.length - 1] : p.status === 'skipped' ? 'Skipped' : undefined
-          }
+          description={p.status === 'skipped' ? 'Skipped' : undefined}
         >
+          {p.docs.map((file) => (
+            <Link key={file} onPress={() => open(file)}>
+              {file}
+            </Link>
+          ))}
           {p.status === 'next' && p.launchedAt ? (
             <Text muted size="xs">
               Started <RelativeTime at={p.launchedAt} />; waiting for its document

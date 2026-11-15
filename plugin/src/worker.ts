@@ -433,6 +433,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { started, state: await computeState(ws) }
   })
 
+  // Only a name the current state lists, so the panel cannot open an arbitrary path.
+  orca.panels.handle('runner.open', async ({ file }) => {
+    const ws = await focusedWorkspace()
+    if (!ws) throw failure('Focus a workspace first.')
+    const state = await computeState(ws)
+    if (!state.taskDir || !state.phases.some((p) => p.docs.includes(file))) {
+      throw failure(`${file} is not a document of this task.`)
+    }
+    await orca.host.call('editor.open', { workspaceId: ws.id, path: `${state.taskDir}/${file}` })
+    return null
+  })
+
   orca.commands.register('startNext', async () => {
     const ws = await focusedWorkspace()
     if (!ws) return 'Focus a workspace first.'
