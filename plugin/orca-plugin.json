@@ -74,7 +74,7 @@
       {
         "key": "orcaPath",
         "title": "orca CLI path",
-        "description": "Leave empty to find it in Orca.app or Homebrew.",
+        "description": "Leave empty to find it in Orca.app, Homebrew, or on Linux `~/.local/bin/orca-ide` and `/opt`.",
         "type": "string",
         "default": "",
         "placeholder": "/Applications/Orca.app/Contents/Resources/bin/orca"

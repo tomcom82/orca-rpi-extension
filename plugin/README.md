@@ -31,7 +31,7 @@ workflow, so skipping ahead never sends you back. The task directory defaults to
 newest; "New task" asks for a description and lets the skill pick the directory.
 
 Each phase starts as `orca agent launch --surface chat --prompt "/rpi …"`: the plugin host API can
-only start agents in terminals, so the worker runs the `orca` CLI. The agent needs the `rpi` and
+only start agents in terminals, so the worker runs the `orca` CLI (`orca-ide` on Linux). The agent needs the `rpi` and
 `describe-pr` skills installed. Settings → Plugins → RPI Runner picks the agent (Claude Code, or
 Codex, which gets `$rpi` and `$describe-pr`), chat or terminal, whether to switch to the new chat,
 and the CLI path.

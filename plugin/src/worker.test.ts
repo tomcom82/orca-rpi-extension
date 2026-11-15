@@ -9,11 +9,15 @@ import * as main from './worker'
 const EVENTS = ['workspace.changed', 'agent.status.changed']
 let root = ''
 let launches: string[][] = []
+/** The program each launch ran. */
+let files: string[] = []
 let answer = JSON.stringify({ ok: true })
 /** The poll timer's callback, how often it was stopped, and how far tests moved the clock. */
 let tick: () => unknown = () => {}
 let stops = 0
 let later = 0
+/** The real CLI runner, before beforeEach stubs it. */
+const realRun = main.cli.run
 
 beforeEach(async () => {
   tick = () => {}
@@ -27,12 +31,17 @@ beforeEach(async () => {
     }
   }
   root = await mkdtemp(join(tmpdir(), 'rpi-runner-'))
+  // macOS with no home installs, so the lookup is the same on any machine.
+  main.system.platform = () => 'darwin'
+  main.system.homedir = () => root
   await mkdir(join(root, '.agents/artifacts/feature-retries'), { recursive: true })
   await doc('01-request-retries.md')
   await doc('02-research-questions-retries.md')
   launches = []
+  files = []
   answer = JSON.stringify({ ok: true })
-  main.cli.run = async (_file, args) => {
+  main.cli.run = async (file, args) => {
+    files.push(file)
     launches.push(args)
     return answer
   }
@@ -42,8 +51,9 @@ afterEach(() => rm(root, { recursive: true, force: true }))
 
 const doc = (name: string) => writeFile(join(root, '.agents/artifacts/feature-retries', name), '# doc\n')
 
-function host() {
+function host(settings: Record<string, string> = {}) {
   return mockHost({
+    settings,
     results: {
       'workspace.readContext': { branch: 'feature/retries', displayName: 'Retries', terminals: [] },
       'workspace.list': {
@@ -122,6 +132,62 @@ test('a failed launch reports the CLI error and offers the phase again', async (
   await assert.rejects(worker.request('runner.start', {}), /runtime not reachable/)
   const state = await worker.request('runner.state')
   assert.equal(state.phases.find((p) => p.id === 'research')?.launchedAt, undefined)
+  await worker.deactivate()
+})
+
+test('a non-JSON reply names the program and the setting', async () => {
+  // GNOME's screen reader, also called `orca`, answers like this on stdout.
+  answer = 'The following are not valid: agent launch\n'
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  const message = await worker.request('runner.start', {}).then(
+    () => '',
+    (error: Error) => error.message
+  )
+  assert.match(message, /did not answer like the Orca CLI \("The following are not valid/)
+  assert.match(message, /orca CLI path/)
+  assert.ok(message.includes(files[0]), message)
+  const state = await worker.request('runner.state')
+  assert.equal(state.phases.find((p) => p.id === 'research')?.launchedAt, undefined)
+  await worker.deactivate()
+})
+
+test('an empty reply still points to the setting', async () => {
+  answer = ''
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  await assert.rejects(worker.request('runner.start', {}), /did not answer like the Orca CLI\. Set/)
+  await worker.deactivate()
+})
+
+test('a missing program names it and the setting', async () => {
+  main.cli.run = realRun
+  const worker = await mountWorker(main, { host: host({ orcaPath: '/nope' }), events: EVENTS })
+  await assert.rejects(worker.request('runner.start', {}), /\/nope was not found\. Set "orca CLI path"/)
+  await worker.deactivate()
+})
+
+test('the orcaPath setting wins', async () => {
+  const worker = await mountWorker(main, { host: host({ orcaPath: '/custom/orca' }), events: EVENTS })
+  await worker.request('runner.start', {})
+  assert.equal(files[0], '/custom/orca')
+  await worker.deactivate()
+})
+
+test('Linux runs orca-ide when no install is found', async () => {
+  // Bare `orca` on Linux is usually GNOME's screen reader.
+  main.system.platform = () => 'linux'
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  await worker.request('runner.start', {})
+  assert.equal(files[0], 'orca-ide')
+  await worker.deactivate()
+})
+
+test('Linux prefers ~/.local/bin/orca-ide', async () => {
+  main.system.platform = () => 'linux'
+  await mkdir(join(root, '.local/bin'), { recursive: true })
+  await writeFile(join(root, '.local/bin/orca-ide'), '')
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  await worker.request('runner.start', {})
+  assert.equal(files[0], join(root, '.local/bin/orca-ide'))
   await worker.deactivate()
 })
 
