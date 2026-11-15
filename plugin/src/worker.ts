@@ -1,0 +1,438 @@
+// The plugin's worker. It finds the focused workspace's task directory, works out the next phase
+// from the documents in it, and starts that phase in a new agent chat. The plugin host API can
+// only launch agents in terminals, so chats go through the `orca agent launch` CLI.
+import type { OrcaWorkerApi } from 'orca/worker'
+import { execFile } from 'node:child_process'
+import { access, readdir, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { RunnerConfig, RunnerState } from './protocol'
+import { describeFlow, findWorkflow, phaseById, progress, SIGIL, WORKFLOWS } from './workflows'
+
+/** Where task directories live: the `rpi` skill's, then older HumanLayer tasks. */
+const ROOTS = ['.agents/artifacts', '.humanlayer/tasks']
+const STATUS_ITEM = 'next-phase'
+const ORCA_CANDIDATES = [
+  '/Applications/Orca.app/Contents/Resources/bin/orca',
+  '/opt/homebrew/bin/orca',
+  '/usr/local/bin/orca'
+]
+
+type Workspace = { id: string; name: string; path: string; branch: string | null }
+
+/** Kept in storage per workspace path. */
+type WorkspaceConfig = {
+  workflowId?: string
+  autoAdvance: boolean
+  /** undefined: pick the default; null: a new task. */
+  taskDir?: string | null
+  task: string
+  /** When each phase was started, per task directory (`''` for a new task). */
+  launched: Record<string, Record<string, number>>
+  /** The phase this plugin started last, so auto-advance moves on only once it is done. */
+  last?: { phase: string; at: number }
+  /** When an agent in this workspace last reported done. */
+  doneAt?: number
+}
+
+/** How long a document must stay unchanged to count as finished without a `done` event. */
+const QUIET_MS = 30_000
+/** How often a waiting workspace is checked, since chats may send no `done` event. */
+const POLL_MS = 5_000
+/** Stops the poll timer while it runs; at module level so `deactivate` can reach it. */
+let stopPolling: (() => void) | null = null
+
+const DEFAULT_CONFIG: WorkspaceConfig = {
+  autoAdvance: false,
+  task: '',
+  launched: {}
+}
+
+/** Runs the `orca` CLI and answers its stdout; tests replace it. */
+export const cli = {
+  run(file: string, args: string[]): Promise<string> {
+    return new Promise((resolve, reject) => {
+      execFile(file, args, { timeout: 60_000 }, (error, stdout, stderr) => {
+        // The CLI prints its JSON error on stdout and exits non-zero; let the caller read it.
+        if (error && !stdout) reject(new Error(stderr.trim() || error.message))
+        else resolve(stdout)
+      })
+    })
+  }
+}
+
+/** Time and the poll timer; tests replace them. */
+export const clock = {
+  now: () => Date.now(),
+  every(ms: number, fn: () => void): () => void {
+    const id = setInterval(fn, ms)
+    return () => clearInterval(id)
+  }
+}
+
+const shortBranch = (branch: string | null | undefined) => (branch ?? '').replace(/^refs\/heads\//, '')
+
+function failure(message: string): Error {
+  return Object.assign(new Error(message), { code: 'action_failed' })
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export default function activate(orca: OrcaWorkerApi): void {
+  const configKey = (ws: Workspace) => `workspace:${ws.path}`
+
+  async function loadConfig(ws: Workspace): Promise<WorkspaceConfig> {
+    const stored = await orca.storage.get(configKey(ws))
+    return { ...DEFAULT_CONFIG, ...(stored as Partial<WorkspaceConfig> | null) }
+  }
+
+  async function saveConfig(ws: Workspace, config: WorkspaceConfig): Promise<void> {
+    await orca.storage.set(configKey(ws), config)
+  }
+
+  async function workspaces(): Promise<Workspace[]> {
+    return (await orca.host.call('workspace.list', {})).workspaces
+  }
+
+  async function focusedWorkspace(): Promise<Workspace | null> {
+    const context = await orca.host.call('workspace.readContext', {})
+    if (!context) return null
+    const branch = shortBranch(context.branch)
+    const all = await workspaces()
+    const sameBranch = all.filter((w) => shortBranch(w.branch) === branch)
+    return sameBranch.find((w) => w.name === context.displayName) ?? sameBranch[0] ?? null
+  }
+
+  /** Task directories under every root, newest first. */
+  async function taskDirs(ws: Workspace): Promise<string[]> {
+    const found = await Promise.all(
+      ROOTS.map(async (root) => {
+        try {
+          const entries = await readdir(join(ws.path, root), { withFileTypes: true })
+          return await Promise.all(
+            entries
+              .filter((e) => e.isDirectory())
+              .map(async (e) => ({
+                dir: `${root}/${e.name}`,
+                mtime: (await stat(join(ws.path, root, e.name))).mtimeMs
+              }))
+          )
+        } catch {
+          return []
+        }
+      })
+    )
+    return found
+      .flat()
+      .sort((a, b) => b.mtime - a.mtime)
+      .map((d) => d.dir)
+  }
+
+  /** The task directory in use: the chosen one, the branch's, the newest, or a new task. */
+  function pickTaskDir(ws: Workspace, config: WorkspaceConfig, dirs: string[]): string | null {
+    if (config.taskDir === null) return null
+    if (config.taskDir && dirs.includes(config.taskDir)) return config.taskDir
+    const branch = shortBranch(ws.branch).replaceAll('/', '-')
+    const branchDir = ROOTS.map((root) => `${root}/${branch}`).find((dir) => dirs.includes(dir))
+    return branchDir ?? dirs[0] ?? null
+  }
+
+  async function documents(ws: Workspace, taskDir: string | null): Promise<string[]> {
+    if (!taskDir) return []
+    try {
+      const entries = await readdir(join(ws.path, taskDir), { withFileTypes: true })
+      return entries.filter((e) => e.isFile()).map((e) => e.name)
+    } catch {
+      return []
+    }
+  }
+
+  async function agentKind(): Promise<string> {
+    const value = await orca.settings.get('agent')
+    return typeof value === 'string' && value ? value : 'claude'
+  }
+
+  async function computeState(ws: Workspace | null): Promise<RunnerState> {
+    const workflow = findWorkflow(undefined)
+    const empty: RunnerState = {
+      workspace: null,
+      workflows: WORKFLOWS.map((w) => ({ id: w.id, name: w.name, description: w.description })),
+      workflowId: workflow.id,
+      autoAdvance: false,
+      taskDirs: [],
+      taskDir: null,
+      task: '',
+      phases: [],
+      next: null
+    }
+    if (!ws) return empty
+
+    const config = await loadConfig(ws)
+    const wf = findWorkflow(config.workflowId)
+    const dirs = await taskDirs(ws)
+    const taskDir = pickTaskDir(ws, config, dirs)
+    const launched = config.launched[taskDir ?? ''] ?? {}
+    const status = progress(wf, await documents(ws, taskDir), launched)
+    const nextPhase = status.next ? phaseById(status.next) : undefined
+    const agent = await agentKind()
+    const needsTask = status.next === wf.phases[0]
+
+    return {
+      ...empty,
+      workspace: { name: ws.name, path: ws.path },
+      workflowId: wf.id,
+      autoAdvance: config.autoAdvance,
+      taskDirs: dirs,
+      taskDir,
+      task: config.task,
+      phases: status.phases,
+      next: nextPhase
+        ? {
+            phase: nextPhase.id,
+            title: nextPhase.title,
+            needsTask,
+            prompt: nextPhase.prompt({
+              sigil: SIGIL[agent] ?? SIGIL.default,
+              taskDir,
+              flow: describeFlow(wf),
+              task: config.task
+            })
+          }
+        : null
+    }
+  }
+
+  async function updateStatusBar(state: RunnerState): Promise<void> {
+    try {
+      if (!state.workspace) {
+        await orca.host.call('statusBar.update', { id: STATUS_ITEM, visible: false })
+      } else if (!state.next) {
+        await orca.host.call('statusBar.update', {
+          id: STATUS_ITEM,
+          visible: true,
+          text: 'RPI: all phases started',
+          icon: 'check',
+          tone: 'success',
+          tooltip: 'Every phase of this workflow has started'
+        })
+      } else {
+        await orca.host.call('statusBar.update', {
+          id: STATUS_ITEM,
+          visible: true,
+          text: `RPI ▶ ${state.next.title}`,
+          icon: 'play',
+          tone: 'accent',
+          tooltip: state.next.needsTask
+            ? 'Open the RPI Runner panel to describe the task first'
+            : `Start: ${state.next.prompt}`
+        })
+      }
+    } catch (error) {
+      // The status bar is desktop only; the panel still works without it.
+      orca.log(`status bar: ${(error as Error).message}`)
+    }
+  }
+
+  /** Recomputes the state, tells open panels and refreshes the status bar. */
+  async function refresh(): Promise<RunnerState> {
+    const state = await computeState(await focusedWorkspace())
+    orca.panels.post('runner.changed', state)
+    await updateStatusBar(state)
+    return state
+  }
+
+  async function orcaPath(): Promise<string> {
+    const configured = await orca.settings.get('orcaPath')
+    if (typeof configured === 'string' && configured.trim()) return configured.trim()
+    for (const candidate of ORCA_CANDIDATES) if (await exists(candidate)) return candidate
+    return 'orca'
+  }
+
+  /** Starts the next phase of `ws` and answers its title. */
+  async function startNext(ws: Workspace): Promise<string> {
+    const state = await computeState(ws)
+    const next = state.next
+    if (!next) throw failure('Every phase of this workflow has already started.')
+    if (next.needsTask && !state.task.trim()) {
+      throw failure('Describe the task in the RPI Runner panel before starting.')
+    }
+
+    // Record first, so an agent event that lands mid-launch cannot start it twice.
+    const config = await loadConfig(ws)
+    const at = clock.now()
+    const dirKey = state.taskDir ?? ''
+    config.launched = { ...config.launched, [dirKey]: { ...config.launched[dirKey], [next.phase]: at } }
+    config.last = { phase: next.phase, at }
+    if (state.taskDir) config.taskDir = state.taskDir
+    await saveConfig(ws, config)
+
+    const surface = (await orca.settings.get('surface')) === 'terminal' ? 'terminal' : 'chat'
+    const args = ['agent', 'launch', '--agent', await agentKind(), '--worktree', `path:${ws.path}`]
+    args.push('--prompt', next.prompt, '--surface', surface, '--json')
+    if ((await orca.settings.get('focus')) !== false) args.push('--focus')
+
+    let answer: { ok?: boolean; error?: { message?: string } }
+    try {
+      answer = JSON.parse(await cli.run(await orcaPath(), args))
+    } catch (error) {
+      answer = { ok: false, error: { message: (error as Error).message } }
+    }
+    if (!answer.ok) {
+      // Undo the record so the button offers the same phase again.
+      const undo = await loadConfig(ws)
+      delete undo.launched[dirKey]?.[next.phase]
+      delete undo.last
+      await saveConfig(ws, undo)
+      await refresh()
+      throw failure(`Could not start ${next.title}: ${answer.error?.message ?? 'unknown error'}`)
+    }
+    orca.log(`started ${next.phase} in ${ws.path}`)
+    if (config.autoAdvance && phaseById(next.phase)?.autoAdvance) wait(ws.id)
+    await refresh()
+    return next.title
+  }
+
+  function notify(body: string): void {
+    orca.host
+      .call('notifications.show', { title: 'RPI Runner', body })
+      .catch((error: Error) => orca.log(`notification: ${error.message}`))
+  }
+
+  /** The newest modification time among `files` in the task directory, or null for none. */
+  async function newestMtime(ws: Workspace, taskDir: string | null, files: string[]): Promise<number | null> {
+    if (!taskDir || !files.length) return null
+    const times = await Promise.all(
+      files.map(async (f) => {
+        try {
+          return (await stat(join(ws.path, taskDir, f))).mtimeMs
+        } catch {
+          return 0
+        }
+      })
+    )
+    return Math.max(...times)
+  }
+
+  /** Auto-advance: start the next phase if the one this plugin started last needs no sign-off and
+   *  its document is finished, meaning a `done` event arrived after its last edit or it has been
+   *  unchanged for QUIET_MS. `doneAt` records such an event first. Stops polling the workspace
+   *  once waiting can no longer change the answer. */
+  async function maybeAdvance(workspaceId: string, doneAt?: number): Promise<void> {
+    const ws = (await workspaces()).find((w) => w.id === workspaceId)
+    if (!ws) return unwait(workspaceId)
+    const config = await loadConfig(ws)
+    if (doneAt !== undefined) {
+      config.doneAt = doneAt
+      await saveConfig(ws, config)
+    }
+    if (!config.autoAdvance || !config.last) return unwait(ws.id)
+    if (!phaseById(config.last.phase)?.autoAdvance) return unwait(ws.id)
+    const state = await computeState(ws)
+    const phase = state.phases.find((p) => p.id === config.last?.phase)
+    if (phase?.status !== 'done' || !state.next || state.next.phase === config.last.phase) return
+    const newest = await newestMtime(ws, state.taskDir, phase.docs)
+    if (newest === null) return
+    const finished = (config.doneAt ?? -Infinity) >= newest || clock.now() - newest >= QUIET_MS
+    if (!finished) return
+    // startNext waits again if the next phase auto-advances too.
+    unwait(ws.id)
+    try {
+      notify(`Started ${await startNext(ws)}`)
+    } catch (error) {
+      const message = (error as Error).message
+      orca.log(`auto-advance: ${message}`)
+      notify(message)
+    }
+  }
+
+  let queue = Promise.resolve()
+  /** Runs maybeAdvance one call at a time, so two triggers cannot both launch. */
+  const advance = (workspaceId: string, doneAt?: number): Promise<void> =>
+    (queue = queue
+      .then(() => maybeAdvance(workspaceId, doneAt))
+      .catch((error: Error) => orca.log(`auto-advance: ${error.message}`)))
+
+  /** Workspaces whose last started phase may advance on its own; polled while any are left. */
+  const waiting = new Set<string>()
+
+  function wait(workspaceId: string): void {
+    waiting.add(workspaceId)
+    stopPolling ??= clock.every(POLL_MS, tick)
+  }
+
+  function unwait(workspaceId: string): void {
+    waiting.delete(workspaceId)
+    if (waiting.size || !stopPolling) return
+    stopPolling()
+    stopPolling = null
+  }
+
+  function tick(): Promise<unknown> {
+    return Promise.all([...waiting].map((id) => advance(id)))
+  }
+
+  orca.panels.handle('runner.state', () => refresh())
+
+  orca.panels.handle('runner.configure', async (input) => {
+    const ws = await focusedWorkspace()
+    if (!ws) return computeState(null)
+    const config = await loadConfig(ws)
+    if (input.workflowId !== undefined) config.workflowId = input.workflowId
+    if (input.autoAdvance !== undefined) config.autoAdvance = input.autoAdvance
+    if (input.taskDir !== undefined) config.taskDir = input.taskDir
+    if (input.task !== undefined) config.task = input.task
+    await saveConfig(ws, config)
+    // Turned on after a launch: the phase already running may still advance.
+    if (input.autoAdvance === true) wait(ws.id)
+    return refresh()
+  })
+
+  orca.panels.handle('runner.start', async (input) => {
+    const ws = await focusedWorkspace()
+    if (!ws) throw failure('Focus a workspace first.')
+    if (input.task !== undefined) {
+      const config = await loadConfig(ws)
+      await saveConfig(ws, { ...config, task: input.task })
+    }
+    const started = await startNext(ws)
+    return { started, state: await computeState(ws) }
+  })
+
+  orca.commands.register('startNext', async () => {
+    const ws = await focusedWorkspace()
+    if (!ws) return 'Focus a workspace first.'
+    try {
+      return `Started ${await startNext(ws)}.`
+    } catch (error) {
+      return (error as Error).message
+    }
+  })
+
+  orca.events.on('workspace.changed', async () => {
+    await refresh()
+  })
+
+  orca.events.on('agent.status.changed', async (event) => {
+    const state = event.mainAgent?.state ?? event.state
+    if (state !== 'done') return
+    const outcome = event.mainAgent?.outcome
+    if (outcome && outcome !== 'success' && outcome !== 'unconfirmed') return
+    // Recording the time inside the queue keeps it from overwriting a launch being recorded.
+    if (event.workspaceId) await advance(event.workspaceId, event.receivedAt)
+    // The agent may have written a document: redraw.
+    await refresh()
+  })
+
+  void refresh()
+}
+
+export function deactivate(): void {
+  stopPolling?.()
+  stopPolling = null
+}
