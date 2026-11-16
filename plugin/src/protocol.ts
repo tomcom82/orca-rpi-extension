@@ -7,7 +7,8 @@ export type RunnerState = {
   workspace: { name: string; path: string } | null
   workflows: { id: string; name: string; description: string }[]
   workflowId: string
-  autoAdvance: boolean
+  /** Per phase of the workflow that may advance on its own: whether it does. */
+  autoAdvance: Record<string, boolean>
   /** Task directories under `.agents/artifacts` and `.humanlayer/tasks`, relative to the
    *  workspace, newest first. */
   taskDirs: string[]
@@ -16,6 +17,8 @@ export type RunnerState = {
   /** The task description kept for the first phase. */
   task: string
   phases: PhaseView[]
+  /** Task-directory files that belong to no phase, sorted. */
+  others: string[]
   next: {
     phase: string
     title: string
@@ -28,7 +31,8 @@ export type RunnerState = {
 /** What the panel may change; fields left out keep their value. */
 export type RunnerConfig = {
   workflowId?: string
-  autoAdvance?: boolean
+  /** Merged into the saved per-phase switches. */
+  autoAdvance?: Record<string, boolean>
   /** null picks a new task. */
   taskDir?: string | null
   task?: string
@@ -42,7 +46,7 @@ declare module 'orca' {
     'runner.configure': { input: RunnerConfig; output: RunnerState }
     /** Starts the next phase in a new agent chat. */
     'runner.start': { input: { task?: string }; output: { started: string; state: RunnerState } }
-    /** Opens a document of the current task directory in an Orca tab. */
+    /** Opens a file of the current task directory in an Orca tab. */
     'runner.open': { input: { file: string }; output: null }
   }
   interface PluginPanelEvents {

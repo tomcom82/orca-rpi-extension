@@ -48,6 +48,15 @@ test('the next phase follows the furthest done one', () => {
   assert.equal(progress(rpi, outlined, { implement: 1, pr: 2 }).next, null)
 })
 
+test('files that match no phase come back as others', () => {
+  const status = progress(rpi, ['notes.md', '02-research-a.md', '01-request-a.md', 'a.png'], {})
+  assert.deepEqual(status.others, ['01-request-a.md', 'a.png', 'notes.md'])
+  assert.deepEqual(
+    status.phases.flatMap((p) => p.docs),
+    ['02-research-a.md']
+  )
+})
+
 test('describes a workflow the way the rpi skill expects', () => {
   assert.equal(describeFlow(rpi), 'design discussion then outline then implement')
   assert.equal(describeFlow(findWorkflow('prd')), 'PRD then TDD then outline then implement')

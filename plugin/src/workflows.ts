@@ -163,18 +163,20 @@ export type PhaseView = {
 /**
  * Where a task stands. A phase is done when its document exists (or, for a phase without one,
  * when it was started); the next phase is the one after the furthest done, so a person who
- * skipped ahead is never sent back.
+ * skipped ahead is never sent back. Files that belong to no phase come back in `others`.
  */
 export function progress(
   workflow: Workflow,
   files: readonly string[],
   launched: Record<string, number>
-): { phases: PhaseView[]; next: string | null } {
+): { phases: PhaseView[]; others: string[]; next: string | null } {
   const phases = workflow.phases
   const docs = new Map<string, string[]>()
+  const others: string[] = []
   for (const file of [...files].sort()) {
     const id = classify(file)
     if (id) docs.set(id, [...(docs.get(id) ?? []), file])
+    else others.push(file)
   }
   const isDone = (id: string) => (phaseById(id)?.doc ? docs.has(id) : launched[id] !== undefined)
   let furthest = -1
@@ -184,6 +186,7 @@ export function progress(
   const next = phases[furthest + 1] ?? null
   return {
     next,
+    others,
     phases: phases.map((id, i) => ({
       id,
       title: phaseById(id)?.title ?? id,

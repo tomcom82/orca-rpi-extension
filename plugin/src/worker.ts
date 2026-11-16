@@ -7,7 +7,7 @@ import { access, readdir, stat } from 'node:fs/promises'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 import type { RunnerConfig, RunnerState } from './protocol'
-import { describeFlow, findWorkflow, phaseById, progress, SIGIL, WORKFLOWS } from './workflows'
+import { describeFlow, findWorkflow, PHASES, phaseById, progress, SIGIL, WORKFLOWS } from './workflows'
 
 /** Where task directories live: the `rpi` skill's, then older HumanLayer tasks. */
 const ROOTS = ['.agents/artifacts', '.humanlayer/tasks']
@@ -29,7 +29,8 @@ type Workspace = { id: string; name: string; path: string; branch: string | null
 /** Kept in storage per workspace path. */
 type WorkspaceConfig = {
   workflowId?: string
-  autoAdvance: boolean
+  /** Per phase: false stops it from advancing on its own; missing means on. */
+  autoAdvance: Record<string, boolean>
   /** undefined: pick the default; null: a new task. */
   taskDir?: string | null
   task: string
@@ -48,8 +49,13 @@ const POLL_MS = 5_000
 /** Stops the poll timer while it runs; at module level so `deactivate` can reach it. */
 let stopPolling: (() => void) | null = null
 
+/** What storage may hold: older versions saved `autoAdvance` as one boolean. */
+type StoredConfig = Partial<Omit<WorkspaceConfig, 'autoAdvance'>> & {
+  autoAdvance?: Record<string, boolean> | boolean
+}
+
 const DEFAULT_CONFIG: WorkspaceConfig = {
-  autoAdvance: true,
+  autoAdvance: {},
   task: '',
   launched: {}
 }
@@ -78,6 +84,10 @@ export const clock = {
 
 /** The OS and home directory; tests replace them. */
 export const system = { platform, homedir }
+
+/** Whether the phase may start the one after it on its own in this workspace. */
+const advances = (config: WorkspaceConfig, id: string) =>
+  !!phaseById(id)?.autoAdvance && config.autoAdvance[id] !== false
 
 const shortBranch = (branch: string | null | undefined) => (branch ?? '').replace(/^refs\/heads\//, '')
 
@@ -112,8 +122,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   const configKey = (ws: Workspace) => `workspace:${ws.path}`
 
   async function loadConfig(ws: Workspace): Promise<WorkspaceConfig> {
-    const stored = await orca.storage.get(configKey(ws))
-    return { ...DEFAULT_CONFIG, ...(stored as Partial<WorkspaceConfig> | null) }
+    const stored = (await orca.storage.get(configKey(ws))) as StoredConfig | null
+    const { autoAdvance, ...rest } = stored ?? {}
+    return {
+      ...DEFAULT_CONFIG,
+      ...rest,
+      // Before per-phase switches, one flag covered every phase.
+      autoAdvance:
+        typeof autoAdvance === 'boolean'
+          ? Object.fromEntries(PHASES.filter((p) => p.autoAdvance).map((p) => [p.id, autoAdvance]))
+          : { ...autoAdvance }
+    }
   }
 
   async function saveConfig(ws: Workspace, config: WorkspaceConfig): Promise<void> {
@@ -188,11 +207,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       workspace: null,
       workflows: WORKFLOWS.map((w) => ({ id: w.id, name: w.name, description: w.description })),
       workflowId: workflow.id,
-      autoAdvance: false,
+      autoAdvance: {},
       taskDirs: [],
       taskDir: null,
       task: '',
       phases: [],
+      others: [],
       next: null
     }
     if (!ws) return empty
@@ -211,11 +231,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       ...empty,
       workspace: { name: ws.name, path: ws.path },
       workflowId: wf.id,
-      autoAdvance: config.autoAdvance,
+      autoAdvance: Object.fromEntries(
+        wf.phases.filter((id) => phaseById(id)?.autoAdvance).map((id) => [id, advances(config, id)])
+      ),
       taskDirs: dirs,
       taskDir,
       task: config.task,
       phases: status.phases,
+      others: status.others,
       next: nextPhase
         ? {
             phase: nextPhase.id,
@@ -322,7 +345,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       throw failure(`Could not start ${next.title}: ${answer.error?.message ?? 'unknown error'}`)
     }
     orca.log(`started ${next.phase} in ${ws.path}`)
-    if (config.autoAdvance && phaseById(next.phase)?.autoAdvance) wait(ws.id)
+    if (advances(config, next.phase)) wait(ws.id)
     await refresh()
     return next.title
   }
@@ -360,8 +383,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       config.doneAt = doneAt
       await saveConfig(ws, config)
     }
-    if (!config.autoAdvance || !config.last) return unwait(ws.id)
-    if (!phaseById(config.last.phase)?.autoAdvance) return unwait(ws.id)
+    if (!config.last || !advances(config, config.last.phase)) return unwait(ws.id)
     const state = await computeState(ws)
     const phase = state.phases.find((p) => p.id === config.last?.phase)
     if (phase?.status !== 'done' || !state.next || state.next.phase === config.last.phase) return
@@ -413,12 +435,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!ws) return computeState(null)
     const config = await loadConfig(ws)
     if (input.workflowId !== undefined) config.workflowId = input.workflowId
-    if (input.autoAdvance !== undefined) config.autoAdvance = input.autoAdvance
+    if (input.autoAdvance) config.autoAdvance = { ...config.autoAdvance, ...input.autoAdvance }
     if (input.taskDir !== undefined) config.taskDir = input.taskDir
     if (input.task !== undefined) config.task = input.task
     await saveConfig(ws, config)
     // Turned on after a launch: the phase already running may still advance.
-    if (input.autoAdvance === true) wait(ws.id)
+    if (Object.values(input.autoAdvance ?? {}).includes(true)) wait(ws.id)
     return refresh()
   })
 
@@ -438,8 +460,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const ws = await focusedWorkspace()
     if (!ws) throw failure('Focus a workspace first.')
     const state = await computeState(ws)
-    if (!state.taskDir || !state.phases.some((p) => p.docs.includes(file))) {
-      throw failure(`${file} is not a document of this task.`)
+    const known = [...state.phases.flatMap((p) => p.docs), ...state.others]
+    if (!state.taskDir || !known.includes(file)) {
+      throw failure(`${file} is not a file of this task.`)
     }
     await orca.host.call('editor.open', { workspaceId: ws.id, path: `${state.taskDir}/${file}` })
     return null

@@ -3,6 +3,7 @@
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { JsonValue } from 'orca'
 import { afterEach, assert, beforeEach, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 
@@ -51,9 +52,10 @@ afterEach(() => rm(root, { recursive: true, force: true }))
 
 const doc = (name: string) => writeFile(join(root, '.agents/artifacts/feature-retries', name), '# doc\n')
 
-function host(settings: Record<string, string> = {}) {
+function host(settings: Record<string, string> = {}, storage: Record<string, JsonValue> = {}) {
   return mockHost({
     settings,
+    storage,
     results: {
       'workspace.readContext': { branch: 'feature/retries', displayName: 'Retries', terminals: [] },
       'workspace.list': {
@@ -78,7 +80,8 @@ test('finds the task directory and the next phase', async () => {
     state.next?.prompt,
     '/rpi research .agents/artifacts/feature-retries; flow: design discussion then outline then implement'
   )
-  assert.equal(state.autoAdvance, true)
+  assert.deepEqual(state.autoAdvance, { 'research-questions': true, research: true })
+  assert.deepEqual(state.others, ['01-request-retries.md'])
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
@@ -102,6 +105,15 @@ test('opens a task document in an editor tab', async () => {
     { workspaceId: 'ws-1', path: '.agents/artifacts/feature-retries/02-research-questions-retries.md' }
   ])
   assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('opens a task file that belongs to no phase', async () => {
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  await worker.request('runner.open', { file: '01-request-retries.md' })
+  assert.deepEqual(worker.host.callsOf('editor.open'), [
+    { workspaceId: 'ws-1', path: '.agents/artifacts/feature-retries/01-request-retries.md' }
+  ])
   await worker.deactivate()
 })
 
@@ -214,7 +226,7 @@ test('Linux prefers ~/.local/bin/orca-ide', async () => {
 
 test('auto-advance moves on after research but waits on a design document', async () => {
   const worker = await mountWorker(main, { host: host(), events: EVENTS })
-  await worker.request('runner.configure', { autoAdvance: true })
+  await worker.request('runner.configure', { autoAdvance: { research: true } })
   await worker.request('runner.start', {})
   assert.equal(launches.length, 1)
 
@@ -248,9 +260,28 @@ const finishedAt = (receivedAt: number) => ({
   receivedAt
 })
 
+test('a phase switched off waits for a press', async () => {
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  const state = await worker.request('runner.configure', { autoAdvance: { research: false } })
+  assert.deepEqual(state.autoAdvance, { 'research-questions': true, research: false })
+  await worker.request('runner.start', {})
+  await doc('03-research-retries.md')
+  await worker.emit('agent.status.changed', finishedAt(Date.now() + 1))
+  assert.equal(launches.length, 1)
+  await worker.deactivate()
+})
+
+test('reads the single auto-advance flag saved before per-phase switches', async () => {
+  const storage = { [`workspace:${root}`]: { autoAdvance: false, task: '', launched: {} } }
+  const worker = await mountWorker(main, { host: host({}, storage), events: EVENTS })
+  const state = await worker.request('runner.state')
+  assert.deepEqual(state.autoAdvance, { 'research-questions': false, research: false })
+  await worker.deactivate()
+})
+
 test('a done event from before the last edit waits', async () => {
   const worker = await mountWorker(main, { host: host(), events: EVENTS })
-  await worker.request('runner.configure', { autoAdvance: true })
+  await worker.request('runner.configure', { autoAdvance: { research: true } })
   await worker.request('runner.start', {})
   // The event comes after the launch, but the chat edits its document again afterwards.
   await doc('03-research-retries.md')
@@ -263,7 +294,7 @@ test('a done event from before the last edit waits', async () => {
 
 test('two done events at once launch once', async () => {
   const worker = await mountWorker(main, { host: host(), events: EVENTS })
-  await worker.request('runner.configure', { autoAdvance: true })
+  await worker.request('runner.configure', { autoAdvance: { research: true } })
   await worker.request('runner.start', {})
   await doc('03-research-retries.md')
   const at = Date.now() + 1
@@ -277,7 +308,7 @@ test('two done events at once launch once', async () => {
 
 test('a failed auto-launch shows a notification', async () => {
   const worker = await mountWorker(main, { host: host(), events: EVENTS })
-  await worker.request('runner.configure', { autoAdvance: true })
+  await worker.request('runner.configure', { autoAdvance: { research: true } })
   await worker.request('runner.start', {})
   answer = JSON.stringify({ ok: false, error: { message: 'runtime not reachable' } })
   await doc('03-research-retries.md')
@@ -290,7 +321,7 @@ test('a failed auto-launch shows a notification', async () => {
 
 test('auto-advance moves on with no event once the document is quiet', async () => {
   const worker = await mountWorker(main, { host: host(), events: EVENTS })
-  await worker.request('runner.configure', { autoAdvance: true })
+  await worker.request('runner.configure', { autoAdvance: { research: true } })
   await worker.request('runner.start', {})
   await doc('03-research-retries.md')
   later += 31_000
@@ -302,7 +333,7 @@ test('auto-advance moves on with no event once the document is quiet', async () 
 
 test('auto-advance waits while the document may still change', async () => {
   const worker = await mountWorker(main, { host: host(), events: EVENTS })
-  await worker.request('runner.configure', { autoAdvance: true })
+  await worker.request('runner.configure', { autoAdvance: { research: true } })
   await worker.request('runner.start', {})
   await doc('03-research-retries.md')
   later += 10_000
@@ -313,7 +344,7 @@ test('auto-advance waits while the document may still change', async () => {
 
 test('the poll timer stops at a design phase and on deactivate', async () => {
   const worker = await mountWorker(main, { host: host(), events: EVENTS })
-  await worker.request('runner.configure', { autoAdvance: true })
+  await worker.request('runner.configure', { autoAdvance: { research: true } })
   await worker.request('runner.start', {})
   await doc('03-research-retries.md')
   later += 31_000
@@ -321,8 +352,8 @@ test('the poll timer stops at a design phase and on deactivate', async () => {
   assert.equal(launches.length, 2)
   assert.equal(stops, 1)
 
-  // Turning auto-advance on again restarts it; deactivate stops it.
-  await worker.request('runner.configure', { autoAdvance: true })
+  // Turning a phase on again restarts it; deactivate stops it.
+  await worker.request('runner.configure', { autoAdvance: { research: true } })
   await worker.deactivate()
   assert.equal(stops, 2)
 })
