@@ -21,6 +21,21 @@ in a new agent chat with one press. Phases run with the `rpi` skill; the PR step
   reports done or the document has gone 30 s unchanged, the next phase starts by itself. Every
   later phase ends with your sign-off, so it always waits for a press.
 
+## Requirements
+
+The phases run the `rpi` and `describe-pr` skills from [tomcom82/skills](https://github.com/tomcom82/skills):
+
+```sh
+npx skills add tomcom82/skills
+```
+
+The EGM workflow also needs the `egm` plugin in Claude Code:
+
+```sh
+claude plugin marketplace add google/elephant-goldfish-model
+claude plugin install egm@egm
+```
+
 ## How it decides the next phase
 
 The worker reads `<workspace>/.agents/artifacts/<task>/` and `<workspace>/.humanlayer/tasks/<task>/`
