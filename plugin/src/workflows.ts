@@ -22,6 +22,12 @@ export type Phase = {
   short: string
   /** Matches the slug after `NN-` of the phase's document: `tdd-retries` for `03-tdd-retries.md`. */
   doc?: RegExp
+  /** Whole file names in the task directory that belong to the phase: `concepts_brief.md`. */
+  file?: RegExp
+  /** Of those, the one that marks the phase done; without it any match does. */
+  done?: RegExp
+  /** Done when the task's design doc, `docs/designs/<task-slug>.md`, exists. */
+  design?: true
   /** Its result needs no sign-off, so auto-advance may start the phase after it. */
   autoAdvance?: boolean
   prompt(ctx: PromptContext): string
@@ -34,6 +40,10 @@ export type Workflow = {
   description: string
   /** Phase ids in order. */
   phases: string[]
+  /** Agent kinds it runs on; all when left out. */
+  agents?: string[]
+  /** Its prompts name the task directory, so "New task" creates one before the first launch. */
+  needsTaskDir?: true
 }
 
 /** Skill sigil per agent kind; `default` for any other. */
@@ -42,6 +52,26 @@ export const SIGIL: Record<string, string> & { default: string } = { default: '/
 const dirArg = (ctx: PromptContext) => (ctx.taskDir ? ` ${ctx.taskDir}` : '')
 const withTask = (ctx: PromptContext) => (ctx.task.trim() ? `\n\n${ctx.task.trim()}` : '')
 const rpi = (ctx: PromptContext, step: string) => `${ctx.sigil}rpi ${step}${dirArg(ctx)}`
+
+/** Where EGM saves a task's final design: named after the task directory. */
+export const designPath = (taskDir: string) => `docs/designs/${taskDir.split('/').pop()}.md`
+
+/** An EGM skill call; the directory line keeps EGM's working files in the task directory. */
+const egm = (ctx: PromptContext, skill: string, arg = '') =>
+  `${ctx.sigil}egm:egm-${skill}${arg ? ` ${arg}` : ''}` +
+  (ctx.taskDir ? `\nEGM artifact directory: ${ctx.taskDir}` : '')
+const design = (ctx: PromptContext) => (ctx.taskDir ? designPath(ctx.taskDir) : '')
+
+/** EGM's review stage reports, by exact name so no stray `report.md` is claimed. */
+const EGM_REPORTS = [
+  'zoom_out',
+  'comprehension',
+  'critic',
+  'intermediate_zoom_out',
+  'implementation_readiness',
+  'consolidated_review',
+  'goldfish_review'
+]
 
 export const PHASES: readonly Phase[] = [
   {
@@ -100,6 +130,39 @@ export const PHASES: readonly Phase[] = [
     title: 'Pull request',
     short: 'PR',
     prompt: (ctx) => `${ctx.sigil}describe-pr`
+  },
+  // EGM (https://github.com/google/elephant-goldfish-model): every phase ends with a sign-off.
+  {
+    id: 'egm-brainstorm',
+    title: 'Brainstorm',
+    short: 'brainstorm',
+    file: /^concepts_brief\.md$/,
+    prompt: (ctx) => `${egm(ctx, 'brainstorm')}${withTask(ctx)}`
+  },
+  {
+    id: 'egm-draft',
+    title: 'Draft design',
+    short: 'draft',
+    file: /^design_draft\.md$/,
+    design: true,
+    prompt: (ctx) =>
+      egm(ctx, 'draft', ctx.taskDir ? `${ctx.taskDir}/concepts_brief.md` : '') +
+      (ctx.taskDir ? `\nSave the final design as ${design(ctx)}.` : '')
+  },
+  {
+    id: 'egm-review',
+    title: 'Goldfish review',
+    short: 'review',
+    file: new RegExp(`^(${EGM_REPORTS.join('|')})_report\\.md$`),
+    done: /^consolidated_review_report\.md$/,
+    prompt: (ctx) => `${egm(ctx, 'review', design(ctx))}\nStep: uninterrupted. No additional GoldfishContext.`
+  },
+  {
+    id: 'egm-implement',
+    title: 'Implement',
+    short: 'implement',
+    prompt: (ctx) =>
+      `Implement ${design(ctx) || 'the design'} following its Detailed Implementation Plan; touch only its Target Files.`
   }
 ]
 
@@ -121,11 +184,39 @@ export const WORKFLOWS: readonly Workflow[] = [
     name: 'Oneshot',
     description: 'A small change with a clear result: implement from the task, then open the PR.',
     phases: ['implement', 'pr']
+  },
+  {
+    id: 'egm',
+    name: 'EGM',
+    description:
+      'Elephant-Goldfish Model: brainstorm, draft a design doc, review it with fresh agents, then implement its plan.',
+    phases: ['egm-brainstorm', 'egm-draft', 'egm-review', 'egm-implement', 'pr'],
+    // EGM documents no command form for Codex.
+    agents: ['claude'],
+    needsTaskDir: true
   }
 ]
 
-export function findWorkflow(id: string | undefined): Workflow {
-  return WORKFLOWS.find((w) => w.id === id) ?? WORKFLOWS[0]
+/** Task directory name for a new task: the branch, or on main the task's first words. */
+export function taskSlug(branch: string, task: string): string {
+  if (branch && branch !== 'main' && branch !== 'master') return branch.replaceAll('/', '-')
+  const words = task.trim().toLowerCase().split(/\s+/).slice(0, 5).join(' ')
+  return words
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/, '')
+}
+
+/** The workflows offered to an agent kind. */
+export function workflowsFor(agent: string): Workflow[] {
+  return WORKFLOWS.filter((w) => !w.agents || w.agents.includes(agent))
+}
+
+/** The workflow with `id`, among those offered to `agent` when given; else the default. */
+export function findWorkflow(id: string | undefined, agent?: string): Workflow {
+  const offered = agent === undefined ? WORKFLOWS : workflowsFor(agent)
+  return offered.find((w) => w.id === id) ?? WORKFLOWS[0]
 }
 
 export function phaseById(id: string): Phase | undefined {
@@ -139,9 +230,11 @@ export function describeFlow(workflow: Workflow): string {
   return after.map((id) => phaseById(id)?.short ?? id).join(' then ')
 }
 
-/** The phase a workflow document belongs to, from a name like `03-tdd-retries.md` or
- *  `2026-11-14-research.md`. */
+/** The phase a workflow document belongs to, from a fixed name like `concepts_brief.md` or a
+ *  numbered one like `03-tdd-retries.md` or `2026-11-14-research.md`. */
 export function classify(fileName: string): string | null {
+  const fixed = PHASES.find((p) => p.file?.test(fileName))
+  if (fixed) return fixed.id
   const match = /^(?:\d+-)+(.+)\.md$/i.exec(fileName)
   if (!match) return null
   const slug = match[1].toLowerCase()
@@ -163,22 +256,33 @@ export type PhaseView = {
 /**
  * Where a task stands. A phase is done when its document exists (or, for a phase without one,
  * when it was started); the next phase is the one after the furthest done, so a person who
- * skipped ahead is never sent back. Files that belong to no phase come back in `others`.
+ * skipped ahead is never sent back. Files that belong to no phase of this workflow come back in
+ * `others`. `design` is the task's design doc relative to the workspace, when it exists; it
+ * joins the docs of the workflow's `design` phase.
  */
 export function progress(
   workflow: Workflow,
   files: readonly string[],
-  launched: Record<string, number>
+  launched: Record<string, number>,
+  design: string | null = null
 ): { phases: PhaseView[]; others: string[]; next: string | null } {
   const phases = workflow.phases
   const docs = new Map<string, string[]>()
   const others: string[] = []
   for (const file of [...files].sort()) {
     const id = classify(file)
-    if (id) docs.set(id, [...(docs.get(id) ?? []), file])
+    if (id && phases.includes(id)) docs.set(id, [...(docs.get(id) ?? []), file])
     else others.push(file)
   }
-  const isDone = (id: string) => (phaseById(id)?.doc ? docs.has(id) : launched[id] !== undefined)
+  const designPhase = phases.find((id) => phaseById(id)?.design)
+  if (design && designPhase) docs.set(designPhase, [...(docs.get(designPhase) ?? []), design])
+  const isDone = (id: string) => {
+    const phase = phaseById(id)
+    if (phase?.design) return design !== null
+    if (phase?.done) return (docs.get(id) ?? []).some((f) => phase.done!.test(f))
+    if (phase?.doc || phase?.file) return docs.has(id)
+    return launched[id] !== undefined
+  }
   let furthest = -1
   phases.forEach((id, i) => {
     if (isDone(id)) furthest = i

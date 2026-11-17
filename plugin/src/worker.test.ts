@@ -358,6 +358,76 @@ test('the poll timer stops at a design phase and on deactivate', async () => {
   assert.equal(stops, 2)
 })
 
+test('EGM runs in the task directory and finishes Draft with the design doc', async () => {
+  await doc('concepts_brief.md')
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  let state = await worker.request('runner.configure', { workflowId: 'egm' })
+  assert.equal(state.next?.phase, 'egm-draft')
+  assert.equal(
+    state.next?.prompt,
+    '/egm:egm-draft .agents/artifacts/feature-retries/concepts_brief.md\n' +
+      'EGM artifact directory: .agents/artifacts/feature-retries\n' +
+      'Save the final design as docs/designs/feature-retries.md.'
+  )
+  assert.deepEqual(state.autoAdvance, {})
+
+  await mkdir(join(root, 'docs/designs'), { recursive: true })
+  await writeFile(join(root, 'docs/designs/feature-retries.md'), '# design\n')
+  state = await worker.request('runner.state')
+  assert.equal(state.next?.phase, 'egm-review')
+  assert.deepEqual(state.phases.find((p) => p.id === 'egm-draft')?.docs, ['docs/designs/feature-retries.md'])
+
+  await worker.request('runner.open', { file: 'docs/designs/feature-retries.md' })
+  assert.deepEqual(worker.host.callsOf('editor.open'), [
+    { workspaceId: 'ws-1', path: 'docs/designs/feature-retries.md' }
+  ])
+  await assert.rejects(worker.request('runner.open', { file: '../secret.md' }),
+    (error) => (error as { code?: string }).code === 'action_failed'
+  )
+  assert.equal(worker.host.callsOf('editor.open').length, 1)
+  await worker.deactivate()
+})
+
+test('Codex is not offered EGM, and a saved EGM choice falls back', async () => {
+  const storage = { [`workspace:${root}`]: { workflowId: 'egm', autoAdvance: {}, task: '', launched: {} } }
+  const worker = await mountWorker(main, { host: host({ agent: 'codex' }, storage), events: EVENTS })
+  const state = await worker.request('runner.state')
+  assert.deepEqual(state.workflows.map((w) => w.id), ['rpi', 'prd', 'oneshot'])
+  assert.equal(state.workflowId, 'rpi')
+  assert.equal(state.next?.phase, 'research')
+  await worker.deactivate()
+})
+
+test('an EGM new task creates its task directory before the first launch', async () => {
+  await rm(join(root, '.agents/artifacts'), { recursive: true })
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  let state = await worker.request('runner.configure', { workflowId: 'egm' })
+  assert.equal(state.taskDir, null)
+  assert.equal(state.next?.prompt, '/egm:egm-brainstorm\nEGM artifact directory: .agents/artifacts/feature-retries')
+
+  const started = await worker.request('runner.start', { task: 'Retry failed jobs' })
+  assert.equal(
+    promptOf(launches[0]),
+    '/egm:egm-brainstorm\nEGM artifact directory: .agents/artifacts/feature-retries\n\nRetry failed jobs'
+  )
+  assert.equal(started.state.taskDir, '.agents/artifacts/feature-retries')
+  assert.ok(started.state.phases.find((p) => p.id === 'egm-brainstorm')?.launchedAt)
+
+  await doc('concepts_brief.md')
+  state = await worker.request('runner.state')
+  assert.equal(state.next?.phase, 'egm-draft')
+  await worker.deactivate()
+})
+
+test('an EGM new task skips a directory name already taken', async () => {
+  const storage = { [`workspace:${root}`]: { workflowId: 'egm', taskDir: null, autoAdvance: {}, task: '', launched: {} } }
+  const worker = await mountWorker(main, { host: host({}, storage), events: EVENTS })
+  const { state } = await worker.request('runner.start', { task: 'Retry failed jobs' })
+  assert.equal(state.taskDir, '.agents/artifacts/feature-retries-2')
+  assert.match(promptOf(launches[0]), /EGM artifact directory: \.agents\/artifacts\/feature-retries-2\n/)
+  await worker.deactivate()
+})
+
 test('the first phase needs a task description', async () => {
   await rm(join(root, '.agents/artifacts'), { recursive: true })
   const worker = await mountWorker(main, { host: host(), events: EVENTS })
