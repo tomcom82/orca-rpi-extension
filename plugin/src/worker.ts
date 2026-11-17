@@ -3,11 +3,11 @@
 // only launch agents in terminals, so chats go through the `orca agent launch` CLI.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
-import { access, readdir, stat } from 'node:fs/promises'
+import { access, mkdir, readdir, stat } from 'node:fs/promises'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 import type { RunnerConfig, RunnerState } from './protocol'
-import { describeFlow, findWorkflow, PHASES, phaseById, progress, SIGIL, WORKFLOWS } from './workflows'
+import { describeFlow, designPath, findWorkflow, PHASES, phaseById, progress, SIGIL, taskSlug, workflowsFor } from './workflows'
 
 /** Where task directories live: the `rpi` skill's, then older HumanLayer tasks. */
 const ROOTS = ['.agents/artifacts', '.humanlayer/tasks']
@@ -201,11 +201,26 @@ export default function activate(orca: OrcaWorkerApi): void {
     return typeof value === 'string' && value ? value : 'claude'
   }
 
+  /** `.agents/artifacts/<slug>`, or with `-2`, `-3` … when that is taken. */
+  async function freeTaskDir(ws: Workspace, slug: string): Promise<string> {
+    const base = `${ROOTS[0]}/${slug}`
+    let dir = base
+    for (let n = 2; await exists(join(ws.path, dir)); n++) dir = `${base}-${n}`
+    return dir
+  }
+
   async function computeState(ws: Workspace | null): Promise<RunnerState> {
+    return (await inspect(ws)).state
+  }
+
+  /** The state, plus the directory the next prompt names: the task directory, or for a new task
+   *  of a workflow that needs one, the directory the launch will create. */
+  async function inspect(ws: Workspace | null): Promise<{ state: RunnerState; promptDir: string | null }> {
+    const agent = await agentKind()
     const workflow = findWorkflow(undefined)
     const empty: RunnerState = {
       workspace: null,
-      workflows: WORKFLOWS.map((w) => ({ id: w.id, name: w.name, description: w.description })),
+      workflows: workflowsFor(agent).map((w) => ({ id: w.id, name: w.name, description: w.description })),
       workflowId: workflow.id,
       autoAdvance: {},
       taskDirs: [],
@@ -215,19 +230,22 @@ export default function activate(orca: OrcaWorkerApi): void {
       others: [],
       next: null
     }
-    if (!ws) return empty
+    if (!ws) return { state: empty, promptDir: null }
 
     const config = await loadConfig(ws)
-    const wf = findWorkflow(config.workflowId)
+    const wf = findWorkflow(config.workflowId, agent)
     const dirs = await taskDirs(ws)
     const taskDir = pickTaskDir(ws, config, dirs)
+    const slug = taskSlug(shortBranch(ws.branch), config.task)
+    const promptDir = taskDir ?? (wf.needsTaskDir && slug ? await freeTaskDir(ws, slug) : null)
     const launched = config.launched[taskDir ?? ''] ?? {}
-    const status = progress(wf, await documents(ws, taskDir), launched)
+    // EGM saves the design outside the task directory, under a name the prompt sets.
+    const design = taskDir && (await exists(join(ws.path, designPath(taskDir)))) ? designPath(taskDir) : null
+    const status = progress(wf, await documents(ws, taskDir), launched, design)
     const nextPhase = status.next ? phaseById(status.next) : undefined
-    const agent = await agentKind()
     const needsTask = status.next === wf.phases[0]
 
-    return {
+    const state: RunnerState = {
       ...empty,
       workspace: { name: ws.name, path: ws.path },
       workflowId: wf.id,
@@ -244,15 +262,18 @@ export default function activate(orca: OrcaWorkerApi): void {
             phase: nextPhase.id,
             title: nextPhase.title,
             needsTask,
+            // For a new task this names the directory the launch creates, so the panel shows
+            // the prompt that will be sent.
             prompt: nextPhase.prompt({
               sigil: SIGIL[agent] ?? SIGIL.default,
-              taskDir,
+              taskDir: promptDir,
               flow: describeFlow(wf),
               task: config.task
             })
           }
         : null
     }
+    return { state, promptDir }
   }
 
   async function updateStatusBar(state: RunnerState): Promise<void> {
@@ -305,20 +326,22 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   /** Starts the next phase of `ws` and answers its title. */
   async function startNext(ws: Workspace): Promise<string> {
-    const state = await computeState(ws)
+    const { state, promptDir } = await inspect(ws)
     const next = state.next
     if (!next) throw failure('Every phase of this workflow has already started.')
     if (next.needsTask && !state.task.trim()) {
       throw failure('Describe the task in the RPI Runner panel before starting.')
     }
+    // A new task whose prompt names its directory: create it, so later phases find it.
+    if (!state.taskDir && promptDir) await mkdir(join(ws.path, promptDir), { recursive: true })
 
     // Record first, so an agent event that lands mid-launch cannot start it twice.
     const config = await loadConfig(ws)
     const at = clock.now()
-    const dirKey = state.taskDir ?? ''
+    const dirKey = promptDir ?? ''
     config.launched = { ...config.launched, [dirKey]: { ...config.launched[dirKey], [next.phase]: at } }
     config.last = { phase: next.phase, at }
-    if (state.taskDir) config.taskDir = state.taskDir
+    if (promptDir) config.taskDir = promptDir
     await saveConfig(ws, config)
 
     const surface = (await orca.settings.get('surface')) === 'terminal' ? 'terminal' : 'chat'
@@ -455,7 +478,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { started, state: await computeState(ws) }
   })
 
-  // Only a name the current state lists, so the panel cannot open an arbitrary path.
+  // Only a name the current state lists, so the panel cannot open an arbitrary path. The design
+  // doc is listed relative to the workspace; everything else relative to the task directory.
   orca.panels.handle('runner.open', async ({ file }) => {
     const ws = await focusedWorkspace()
     if (!ws) throw failure('Focus a workspace first.')
@@ -464,7 +488,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!state.taskDir || !known.includes(file)) {
       throw failure(`${file} is not a file of this task.`)
     }
-    await orca.host.call('editor.open', { workspaceId: ws.id, path: `${state.taskDir}/${file}` })
+    const path = file === designPath(state.taskDir) ? file : `${state.taskDir}/${file}`
+    await orca.host.call('editor.open', { workspaceId: ws.id, path })
     return null
   })
 

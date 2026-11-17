@@ -1,7 +1,8 @@
 import { assert, test } from 'orca/testing'
-import { classify, describeFlow, findWorkflow, phaseById, progress } from './workflows'
+import { classify, describeFlow, designPath, findWorkflow, phaseById, progress, taskSlug, workflowsFor } from './workflows'
 
 const rpi = findWorkflow('rpi')
+const egm = findWorkflow('egm')
 
 test('classifies workflow documents by their name', () => {
   assert.equal(classify('01-request-retries.md'), null)
@@ -16,6 +17,15 @@ test('classifies workflow documents by their name', () => {
   assert.equal(classify('03-research-retries.png'), null)
 })
 
+test('classifies EGM files by their whole name', () => {
+  assert.equal(classify('concepts_brief.md'), 'egm-brainstorm')
+  assert.equal(classify('design_draft.md'), 'egm-draft')
+  assert.equal(classify('critic_report.md'), 'egm-review')
+  assert.equal(classify('consolidated_review_report.md'), 'egm-review')
+  assert.equal(classify('report.md'), null)
+  assert.equal(classify('old_concepts_brief.md'), null)
+})
+
 test('offers the HumanLayer workflows, each ending in a pull request', () => {
   assert.deepEqual(
     ['rpi', 'prd', 'oneshot'].map((id) => findWorkflow(id).name),
@@ -24,6 +34,22 @@ test('offers the HumanLayer workflows, each ending in a pull request', () => {
   assert.deepEqual(findWorkflow('prd').phases.slice(2, 5), ['prd', 'tdd', 'structure-outline'])
   assert.deepEqual(findWorkflow('oneshot').phases, ['implement', 'pr'])
   assert.equal(findWorkflow('unknown').id, 'rpi')
+})
+
+test('names a new task directory after the branch, or on main after the task', () => {
+  assert.equal(taskSlug('feature/egm', 'anything'), 'feature-egm')
+  assert.equal(taskSlug('main', 'Add EGM to the runner panel now please'), 'add-egm-to-the-runner')
+  assert.equal(taskSlug('master', '  Fix: the typo! '), 'fix-the-typo')
+  assert.equal(taskSlug('', 'Rework supercalifragilisticexpialidocious authentication flows'), 'rework-supercalifragilisticexpialidociou')
+  assert.equal(taskSlug('main', ''), '')
+})
+
+test('EGM is offered only to Claude Code', () => {
+  assert.equal(findWorkflow('egm', 'codex').id, 'rpi')
+  assert.equal(findWorkflow('egm', 'claude').id, 'egm')
+  assert.equal(findWorkflow('prd', 'codex').id, 'prd')
+  assert.deepEqual(workflowsFor('codex').map((w) => w.id), ['rpi', 'prd', 'oneshot'])
+  assert.deepEqual(workflowsFor('claude').map((w) => w.id), ['rpi', 'prd', 'oneshot', 'egm'])
 })
 
 test('the next phase follows the furthest done one', () => {
@@ -57,6 +83,46 @@ test('files that match no phase come back as others', () => {
   )
 })
 
+test('files of phases outside the workflow come back as others', () => {
+  assert.deepEqual(progress(rpi, ['concepts_brief.md'], {}).others, ['concepts_brief.md'])
+  assert.deepEqual(progress(egm, ['02-research-a.md'], {}).others, ['02-research-a.md'])
+})
+
+test('EGM phases are done by fixed file names and the design doc', () => {
+  assert.deepEqual(egm.phases, ['egm-brainstorm', 'egm-draft', 'egm-review', 'egm-implement', 'pr'])
+  assert.equal(progress(egm, [], {}).next, 'egm-brainstorm')
+  assert.equal(progress(egm, ['concepts_brief.md'], {}).next, 'egm-draft')
+
+  // The draft file is rewritten per section; only the saved design finishes the phase.
+  const drafting = progress(egm, ['concepts_brief.md', 'design_draft.md'], {})
+  assert.equal(drafting.next, 'egm-draft')
+  assert.deepEqual(drafting.phases[1].docs, ['design_draft.md'])
+
+  const design = 'docs/designs/x.md'
+  const drafted = progress(egm, ['concepts_brief.md', 'design_draft.md'], {}, design)
+  assert.equal(drafted.phases[1].status, 'done')
+  assert.deepEqual(drafted.phases[1].docs, ['design_draft.md', design])
+  assert.equal(drafted.next, 'egm-review')
+
+  // Stage reports show on the review card; the consolidated report finishes it.
+  const reviewing = progress(egm, ['concepts_brief.md', 'critic_report.md'], {}, design)
+  assert.equal(reviewing.next, 'egm-review')
+  assert.deepEqual(reviewing.phases[2].docs, ['critic_report.md'])
+  const reviewed = progress(egm, ['critic_report.md', 'consolidated_review_report.md'], {}, design)
+  assert.equal(reviewed.phases[2].status, 'done')
+  assert.equal(reviewed.next, 'egm-implement')
+  assert.equal(progress(egm, [], { 'egm-implement': 1 }, design).next, 'pr')
+})
+
+test('a design doc counts only for a workflow with a design phase', () => {
+  const status = progress(rpi, [], {}, 'docs/designs/x.md')
+  assert.deepEqual(
+    status.phases.flatMap((p) => p.docs),
+    []
+  )
+  assert.equal(status.next, 'research-questions')
+})
+
 test('describes a workflow the way the rpi skill expects', () => {
   assert.equal(describeFlow(rpi), 'design discussion then outline then implement')
   assert.equal(describeFlow(findWorkflow('prd')), 'PRD then TDD then outline then implement')
@@ -75,5 +141,30 @@ test('prompts name the task directory and flow; the PR step runs describe-pr', (
   assert.equal(
     phaseById('implement')!.prompt({ ...ctx, taskDir: null, task: 'Fix the typo' }),
     '/rpi implement\n\nFix the typo'
+  )
+})
+
+test('EGM prompts pin its files to the task directory and name the design doc', () => {
+  const ctx = { sigil: '/', taskDir: '.agents/artifacts/egm-workflow', flow: 'ignored', task: '' }
+  assert.equal(designPath(ctx.taskDir), 'docs/designs/egm-workflow.md')
+  assert.equal(
+    phaseById('egm-brainstorm')!.prompt({ ...ctx, task: ' Add EGM ' }),
+    '/egm:egm-brainstorm\nEGM artifact directory: .agents/artifacts/egm-workflow\n\nAdd EGM'
+  )
+  assert.equal(
+    phaseById('egm-draft')!.prompt(ctx),
+    '/egm:egm-draft .agents/artifacts/egm-workflow/concepts_brief.md\n' +
+      'EGM artifact directory: .agents/artifacts/egm-workflow\n' +
+      'Save the final design as docs/designs/egm-workflow.md.'
+  )
+  assert.equal(
+    phaseById('egm-review')!.prompt(ctx),
+    '/egm:egm-review docs/designs/egm-workflow.md\n' +
+      'EGM artifact directory: .agents/artifacts/egm-workflow\n' +
+      'Step: uninterrupted. No additional GoldfishContext.'
+  )
+  assert.equal(
+    phaseById('egm-implement')!.prompt(ctx),
+    'Implement docs/designs/egm-workflow.md following its Detailed Implementation Plan; touch only its Target Files.'
   )
 })

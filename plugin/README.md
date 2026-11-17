@@ -8,6 +8,7 @@ in a new agent chat with one press. Phases run with the `rpi` skill; the PR step
 | RPI | research questions → research → design discussion → structure outline → implement → PR |
 | PRD-Oriented | research questions → research → PRD → TDD → structure outline → implement → PR |
 | Oneshot | implement (from the task) → PR |
+| EGM | brainstorm → draft design → Goldfish review → implement (the design's plan) → PR |
 
 - **Panel** (rocket icon, right sidebar): pick the workflow and the task directory. It lists the
   phases with the documents found for each and a **Start <phase>** button showing the exact
@@ -31,6 +32,18 @@ workflow, so skipping ahead never sends you back. The task directory defaults to
 (`feature/x` → `.agents/artifacts/feature-x`, then `.humanlayer/tasks/feature-x`), then the
 newest; "New task" asks for a description and lets the skill pick the directory.
 
+[EGM](https://github.com/google/elephant-goldfish-model) (Claude Code only, with `egm@egm`
+installed; the picker hides it for Codex) writes fixed file names instead. Its prompts name the
+task directory, so EGM's "New task" creates it itself before the first launch:
+`.agents/artifacts/<branch>`, or on `main` the task's first words, with `-2`, `-3` … when taken. Each EGM prompt carries `EGM artifact directory: <task dir>`, so
+its working files land in the task directory: `concepts_brief.md` finishes Brainstorm,
+`design_draft.md` shows on Draft, and the stage reports (`critic_report.md` and the like) show on
+Review. Draft is done when the design doc exists, which the prompt saves as
+`docs/designs/<task dir name>.md` and the panel opens from there. Review runs `Step:
+uninterrupted` and is done once `consolidated_review_report.md` exists. Implement asks the agent
+to follow the design's Detailed Implementation Plan. No EGM phase advances by itself. Files of
+phases outside the chosen workflow are listed under "Other".
+
 Each phase starts as `orca agent launch --surface chat --prompt "/rpi …"`: the plugin host API can
 only start agents in terminals, so the worker runs the `orca` CLI (`orca-ide` on Linux). The agent needs the `rpi` and
 `describe-pr` skills installed. Settings → Plugins → RPI Runner picks the agent (Claude Code, or
@@ -40,8 +53,9 @@ and the CLI path.
 ## Adding a workflow
 
 Add a `Workflow` to `WORKFLOWS` in `src/workflows.ts` with its phase ids in order, adding any new
-phase to `PHASES` (title, a `doc` pattern for the document that marks it done, the prompt that
-starts it, and `autoAdvance` when it needs no sign-off). The panel and worker pick it up as is.
+phase to `PHASES` (title, a `doc` pattern for the document that marks it done or a `file`
+pattern for fixed file names, the prompt that starts it, and `autoAdvance` when it needs no
+sign-off). The panel and worker pick it up as is.
 
 ## Develop
 
