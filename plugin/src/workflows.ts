@@ -7,8 +7,11 @@
 export type PromptContext = {
   /** How the agent invokes a skill: `/` in Claude Code, `$` in Codex. */
   sigil: string
-  /** Task directory relative to the workspace, or null for a new task (the skill picks one). */
+  /** Task directory relative to where the agent starts, or null for a new task (the skill picks one). */
   taskDir: string | null
+  /** The workspace relative to where the agent starts: in a multi-repo task folder the agent starts
+   *  at the task root, above the workspace's repository. '' or left out when they are the same. */
+  base?: string
   /** The workflow in words for the `rpi` skill, e.g. `PRD then TDD then outline then implement`. */
   flow: string
   /** What the person wants built; only the first phase uses it. */
@@ -60,7 +63,8 @@ export const designPath = (taskDir: string) => `docs/designs/${taskDir.split('/'
 const egm = (ctx: PromptContext, skill: string, arg = '') =>
   `${ctx.sigil}egm:egm-${skill}${arg ? ` ${arg}` : ''}` +
   (ctx.taskDir ? `\nEGM artifact directory: ${ctx.taskDir}` : '')
-const design = (ctx: PromptContext) => (ctx.taskDir ? designPath(ctx.taskDir) : '')
+const design = (ctx: PromptContext) =>
+  ctx.taskDir ? (ctx.base ? `${ctx.base}/${designPath(ctx.taskDir)}` : designPath(ctx.taskDir)) : ''
 
 /** EGM's review stage reports, by exact name so no stray `report.md` is claimed. */
 const EGM_REPORTS = [
