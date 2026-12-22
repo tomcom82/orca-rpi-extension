@@ -260,10 +260,12 @@ export function taskName(task: Pick<TaskView, 'taskDir' | 'worktree'>): string {
   return task.taskDir.split('/').filter(Boolean).pop() ?? task.worktree
 }
 
-export type TaskStatus = 'ready' | 'done' | 'working'
+/** `busy`: an agent in the worktree works right now; `working`: in progress, no agent running. */
+export type TaskStatus = 'ready' | 'done' | 'working' | 'busy'
 
-export function statusOf(task: Pick<TaskView, 'ready' | 'result'>): TaskStatus {
-  return task.ready ? 'ready' : task.result ? 'done' : 'working'
+/** An agent at work wins: the document may be changing under the reader. */
+export function statusOf(task: Pick<TaskView, 'ready' | 'result' | 'working'>): TaskStatus {
+  return task.working ? 'busy' : task.ready ? 'ready' : task.result ? 'done' : 'working'
 }
 
 /** The phase in words, as the planet label and side panel show it: "PRD ready", "outline", "PR". */
@@ -285,20 +287,29 @@ export function countLabel(project: Pick<ProjectView, 'tasks' | 'ready'>): strin
 }
 
 export type SliceState = 'ready' | 'written' | 'missing'
-export type PhaseSlice = { id: string; title: string; short: string; state: SliceState; docs: string[] }
+/** `working`: the phase an agent in the worktree works on right now. */
+export type PhaseSlice = { id: string; title: string; short: string; state: SliceState; docs: string[]; working: boolean }
 
 /** The task's workflow as pie slices: a phase is written up to the furthest done one, or when its
  *  document exists; the furthest done phase is the ready one when the task is ready. */
-export function phaseSlices(task: Pick<TaskView, 'workflow' | 'phase' | 'ready' | 'docs' | 'taskDir'>): PhaseSlice[] {
+export function phaseSlices(
+  task: Pick<TaskView, 'workflow' | 'phase' | 'ready' | 'docs' | 'taskDir' | 'working' | 'workingOn'>,
+): PhaseSlice[] {
   const workflow = findWorkflow(task.workflow)
   const status = taskProgress(task)
   const reached = task.phase ? workflow.phases.indexOf(task.phase) : -1
-  return status.phases.map((phase, i) => {
+  const slices = status.phases.map((phase, i) => {
     const written = i <= reached || phase.docs.length > 0
     const state: SliceState = task.ready && phase.id === task.phase ? 'ready' : written ? 'written' : 'missing'
     const def = phaseById(phase.id)
-    return { id: phase.id, title: phase.title, short: def?.short ?? phase.id, state, docs: phase.docs }
+    return { id: phase.id, title: phase.title, short: def?.short ?? phase.id, state, docs: phase.docs, working: false }
   })
+  if (task.working) {
+    // The phase RPI Runner says the agent is on; for a chat it did not start, the next one to write.
+    const on = slices.find((s) => s.id === task.workingOn) ?? slices.find((s) => s.state === 'missing')
+    if (on) on.working = true
+  }
+  return slices
 }
 
 /** Documents of the task that belong to no phase of its workflow, such as the request. */

@@ -9,6 +9,9 @@ describe('PUT /api/tasks/:taskId', () => {
     expect(res.status).toBe(201)
     const expected: TaskView = {
       ...taskState({ ready: true }),
+      // A runner from before the flag sends none: not working.
+      working: false,
+      workingOn: null,
       id: 't1',
       owner: 'tom',
       createdAt: '2026-12-21T10:00:00.000Z',
@@ -48,6 +51,17 @@ describe('PUT /api/tasks/:taskId', () => {
     expect((await putTask(app, 't1', { project: 'x' })).status).toBe(400)
     expect((await putTask(app, 't1', taskState({ ready: 'yes' as unknown as boolean }))).status).toBe(400)
     expect((await putTask(app, 'a.b', taskState())).status).toBe(400)
+  })
+
+  it('keeps the working flag, and refuses one that is not a boolean', async () => {
+    const { app } = await setup()
+    expect((await json(await putTask(app, 't1', taskState({ working: true })))).working).toBe(true)
+    expect((await json(await putTask(app, 't1', taskState({ working: false })))).working).toBe(false)
+    expect((await putTask(app, 't1', { ...taskState(), working: 'yes' })).status).toBe(400)
+    // What it works on is kept only while working.
+    expect((await json(await putTask(app, 't1', taskState({ working: true, workingOn: 'prd' })))).workingOn).toBe('prd')
+    expect((await json(await putTask(app, 't1', taskState({ working: false, workingOn: 'prd' })))).workingOn).toBeNull()
+    expect((await putTask(app, 't1', { ...taskState(), workingOn: 3 })).status).toBe(400)
   })
 
   it('refuses a result link that is not http(s)', async () => {

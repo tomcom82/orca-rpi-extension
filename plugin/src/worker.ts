@@ -488,12 +488,16 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.events.on('agent.status.changed', async (event) => {
     const state = event.mainAgent?.state ?? event.state
-    if (state !== 'done') return
-    const outcome = event.mainAgent?.outcome
-    if (outcome && outcome !== 'success' && outcome !== 'unconfirmed') return
     // `workspaceListId` (host API 1.7) is the id `workspace.list` uses, which both handlers look up;
     // `workspaceId` can differ from it, so it is only the fallback for older hosts.
     const workspaceId = event.workspaceListId ?? event.workspaceId
+    // The planet shows an agent working as soon as one starts.
+    if (state !== 'done') {
+      if (workspaceId) await galaxy.onAgentState(workspaceId, state)
+      return
+    }
+    const outcome = event.mainAgent?.outcome
+    if (outcome && outcome !== 'success' && outcome !== 'unconfirmed') return
     // Recording the time inside the queue keeps it from overwriting a launch being recorded.
     if (workspaceId) await advance(workspaceId, event.receivedAt)
     // The agent may have written a document: redraw.

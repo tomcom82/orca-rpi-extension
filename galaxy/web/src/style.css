@@ -69,6 +69,12 @@ header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .04em;
 .slicesub { fill: var(--muted); font-size: 10px; pointer-events: none; }
 .slicelabel.on-ready { fill: #1a1400; }
 .slicesub.on-ready { fill: #3a3000; }
+.slicelabel.on-working, .slicesub.on-working { fill: #04111f; }
+.slicesub.busy { fill: #60a5fa; font-weight: 600; }
+/* The slice an agent works on breathes; the worker moon's spark glows. */
+.slice.working { animation: slice-busy 1.6s ease-in-out infinite; }
+@keyframes slice-busy { 0%, 100% { fill-opacity: .55; } 50% { fill-opacity: 1; } }
+.moon .spark { filter: drop-shadow(0 0 6px #60a5fa) drop-shadow(0 0 12px #d6ecff); }
 .slice.link { cursor: pointer; }
 .slice.link:hover { filter: brightness(1.3); }
 .pielink text { fill: var(--ready); font-size: 11px; font-weight: 600; cursor: pointer; }
@@ -96,6 +102,7 @@ aside h2 { font-size: 14px; margin: 0 0 2px; }
 .row.isready { border-color: var(--ready); }
 .row.isready .state, .row .state.ready { color: var(--ready); }
 .row .state.done { color: var(--done); }
+.row .state.busy { color: #60a5fa; }
 .row.missing { opacity: .4; cursor: default; }
 .row.missing:hover { background: none; }
 .result { margin-top: 12px; padding: 10px; border-radius: 8px; background: #ffffff08; }
@@ -142,6 +149,31 @@ body.reading #flat { opacity: 0; pointer-events: none; }
 .doc th, .doc td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
 .doc hr { border: none; border-top: 1px solid var(--line); margin: 8px 0; }
 .doc img { max-width: 100%; }
+/* The table of contents: pinned at the reader's left edge while the document scrolls. */
+#reader .toc {
+  position: sticky; top: 0; float: left; width: 210px; max-height: calc(100% - 8px); overflow: auto;
+  margin: 0 -226px 0 16px; padding: 4px 0; font-size: 12.5px; line-height: 1.35;
+}
+.toc .toctitle { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 6px 10px; }
+.toc .tocitem {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; padding: 3px 8px 3px 10px;
+  color: var(--muted); text-decoration: none; border-left: 2px solid transparent; border-radius: 0 4px 4px 0;
+}
+.toc .tocitem:hover { color: var(--fg); background: #ffffff08; }
+.toc .tocitem.active { color: var(--fg); border-left-color: var(--ready); background: #ffffff0a; }
+.toc .tocitem.lvl1 { padding-left: 22px; }
+.toc .tocitem.lvl2 { padding-left: 34px; font-size: 12px; }
+.toc .toccount {
+  flex: none; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--ready); color: #1a1400;
+  font-size: 10.5px; font-weight: 700; text-align: center; line-height: 16px;
+}
+/* The document moves right of it, centred when there is room to spare. A reader too narrow for
+   both (under 240px + the 720px document) drops the contents. */
+#reader.has-toc .doc { margin-left: max(240px, calc((100% - 720px) / 2)); }
+@media (max-width: 1340px) {
+  #reader .toc { display: none; }
+  #reader.has-toc .doc { margin-left: auto; }
+}
 .blk { position: relative; border-radius: 6px; padding: 4px 10px; margin: 2px -10px; }
 .blk:hover { background: #ffffff08; }
 #reader .blk .add {

@@ -4,6 +4,8 @@ export const COLORS = {
   ready: '#ffcc4d',
   done: '#4ade80',
   work: '#7d86a8',
+  /** An agent in the worktree is working right now. */
+  busy: '#60a5fa',
 } as const
 
 /** A star's look: the glow (an `r,g,b` string as in the mockup) and its surface palette. */

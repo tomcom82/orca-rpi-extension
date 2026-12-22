@@ -19,6 +19,7 @@ import {
   projects,
   ringOf,
   setGalaxy,
+  statusOf,
   tasks,
   view,
 } from '../src/state'
@@ -164,6 +165,14 @@ describe('view', () => {
 })
 
 describe('derived', () => {
+  it('a working agent wins over ready and done; without one, ready, done, then in progress', () => {
+    expect(statusOf({ working: true, ready: true, result: null })).toBe('busy')
+    expect(statusOf({ working: true, ready: false, result: { kind: 'pr', url: 'https://x/pull/1' } })).toBe('busy')
+    expect(statusOf({ ready: true, result: null })).toBe('ready')
+    expect(statusOf({ working: false, ready: false, result: { kind: 'pr', url: 'https://x/pull/1' } })).toBe('done')
+    expect(statusOf({ ready: false, result: null })).toBe('working')
+  })
+
   it('puts tasks on age rings: this week, last week, older', () => {
     expect(ringOf(task('a', { createdAt: '2026-12-20T00:00:00Z' }), NOW)).toBe(0)
     expect(ringOf(task('a', { createdAt: '2026-12-10T00:00:00Z' }), NOW)).toBe(1)
@@ -183,6 +192,16 @@ describe('derived', () => {
       ['implement', 'missing'],
       ['pr', 'missing'],
     ])
+  })
+
+  it('marks the slice the agent works on: the phase RPI Runner names, else the next one to write', () => {
+    const base = { workflow: 'prd', phase: 'prd', docs: ['01-research-questions-x.md', '03-research-x.md', '04-prd-x.md'] }
+    const on = (extra: object) => phaseSlices(task('a', { ...base, ...extra })).filter((s) => s.working).map((s) => s.id)
+    // An iterate chat on the PRD: the written PRD slice, not the next one.
+    expect(on({ working: true, workingOn: 'prd' })).toEqual(['prd'])
+    expect(on({ working: true, workingOn: null })).toEqual(['tdd'])
+    expect(on({ working: true, workingOn: 'not-a-phase' })).toEqual(['tdd'])
+    expect(on({ working: false, workingOn: 'prd' })).toEqual([])
   })
 
   it('puts an EGM design doc on the draft slice, not under other documents', () => {

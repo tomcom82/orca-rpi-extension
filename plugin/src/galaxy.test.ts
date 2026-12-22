@@ -445,6 +445,64 @@ test('connect answers the owner from /api/me, before any task is synced', async 
   await worker.deactivate()
 })
 
+// ---------- agent working ----------
+
+const working = (at: number) => ({
+  ...done(at),
+  state: 'working' as const,
+  mainAgent: { state: 'working' as const, stateStartedAt: at }
+})
+
+test('an agent working in the worktree is sent at once as working, and done clears it', async () => {
+  const worker = await start()
+  assert.equal(lastState().working, false)
+
+  // The event rescans the worktree now, not at the next 15 s round.
+  agents = [{ state: 'working' }]
+  const before = taskPuts().length
+  await worker.emit('agent.status.changed', working(Date.now()))
+  await galaxy.idle()
+  assert.equal(taskPuts().length, before + 1)
+  assert.equal(lastState().working, true)
+  // RPI Runner launched nothing here, so it cannot say which phase.
+  assert.equal(lastState().workingOn, null)
+
+  // A repeat of the same state sends nothing.
+  await worker.emit('agent.status.changed', working(Date.now() + 10))
+  await galaxy.idle()
+  assert.equal(taskPuts().length, before + 1)
+
+  agents = [{ state: 'done' }]
+  await worker.emit('agent.status.changed', done(Date.now() + 1000))
+  await galaxy.idle()
+  assert.equal(lastState().working, false)
+  await worker.deactivate()
+})
+
+test('working on: the phase RPI Runner launched last in the task directory', async () => {
+  agents = [{ state: 'working' }]
+  const t = Date.now() - 60_000
+  const worker = await start(
+    host(ON, { [`workspace:${worktree}`]: { workflowId: 'rpi', launched: { [TASK_DIR]: { 'research-questions': t, research: t + 1000 } } } })
+  )
+  assert.equal(lastState().working, true)
+  assert.equal(lastState().workingOn, 'research')
+  agents = []
+  await round()
+  assert.equal(lastState().workingOn, null)
+  await worker.deactivate()
+})
+
+test('the scan finds an agent working without any event, and agents.list failing reads as not working', async () => {
+  agents = [{ state: 'working' }]
+  const worker = await start()
+  assert.equal(lastState().working, true)
+  agentsFail = true
+  await round()
+  assert.equal(lastState().working, false)
+  await worker.deactivate()
+})
+
 // ---------- result links ----------
 
 const PR_URL = 'https://github.com/acme/shop/pull/7'
@@ -599,8 +657,10 @@ test('an inbox review is written to the task, launched once with the iterate pro
   assert.deepEqual(prompts(), [`/rpi iterate the PRD ${TASK_DIR}; apply the review in ${REVIEW_FILE}`])
   assert.ok(launches[0].includes(`path:${worktree}`))
   assert.deepEqual(marks, [{ taskId, marker: 'delivered', ids: ['c1', 'c2'] }])
-  // The planet turns grey while the agent revises.
+  // The planet turns grey while the agent revises, working on the PRD from the launch on.
   assert.equal(lastState().ready, false)
+  assert.equal(lastState().working, true)
+  assert.equal(lastState().workingOn, 'prd')
 
   // Delivered: the inbox no longer lists it, and nothing launches again.
   await poll()

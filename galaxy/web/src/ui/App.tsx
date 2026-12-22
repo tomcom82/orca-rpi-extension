@@ -77,6 +77,10 @@ function Legend() {
         ready for review
       </span>
       <span>
+        <span class="dot" style={{ background: COLORS.busy }} />
+        agent working
+      </span>
+      <span>
         <span class="dot" style={{ background: COLORS.work }} />
         in progress
       </span>

@@ -94,6 +94,9 @@ class Stopped extends Error {}
 export type GalaxySync = {
   stop(): void
   onAgentDone(workspaceId: string, at: number): Promise<void>
+  /** An agent's state changed in the workspace: send its tasks' `working` flag now, not at the next
+   *  scan. Repeats of the same state send nothing. */
+  onAgentState(workspaceId: string, state: string): Promise<void>
   onWorkspaceCreated(path: string): Promise<void>
   onWorkspaceRemoved(path: string): Promise<void>
   /** The workspace's "Sync this workspace" switch changed: close its tasks or send them. */
@@ -122,6 +125,8 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
   let posted: GalaxyStatus | null = null
   /** When an agent last reported done, per workspace id. */
   const doneAt = new Map<string, number>()
+  /** The agent state last seen per workspace id, so a repeated event rescans nothing. */
+  const agentState = new Map<string, string>()
   /** Recent sync events for the Galaxy tab, newest first. */
   const log: GalaxyLogEntry[] = []
   /** What the log last said about the connection, so restarting with the same server and key
@@ -382,10 +387,22 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
     const startedSince = status.phases.slice(furthestAt + 1).some((p) => p.launchedAt !== undefined)
     const done = Math.max(doneAt.get(ws.id) ?? -Infinity, config?.doneAt ?? -Infinity)
     // While a review is with the agent, the document is being revised: not ready.
-    const reviewing = (await pendingReviews()).some(
-      (r) => r.path === ws.path && r.taskDir === taskDir && r.launchedAt !== null && !r.resolving
-    )
+    const pending = await pendingReviews()
+    const reviewing = pending.some((r) => r.path === ws.path && r.taskDir === taskDir && r.launchedAt !== null && !r.resolving)
     const ready = reviewing ? null : readyPhase(wf, status, Number.isFinite(done) ? done : null, newest, clock.now(), startedSince)
+    // A review chat just launched may not report working yet; it counts from its launch.
+    const reviewChat = pending.find((r) => r.path === ws.path && r.launchedAt !== null && !r.resolving)
+    const working = !!reviewChat || (await agentWorking(ws)) === true
+    // What it works on: the reviewed document's phase, else the phase launched last here.
+    // Real launches only: withOutlineDone's implement time is the outline's, not a launch.
+    const lastLaunched = Object.entries(config?.launched?.[taskDir] ?? {}).sort(([, a], [, b]) => b - a)[0]?.[0] ?? null
+    const workingOn = !working
+      ? null
+      : reviewChat?.taskDir === taskDir
+        ? classify(reviewChat.doc)
+        : reviewChat
+          ? null
+          : lastLaunched
     return {
       project,
       worktree: ws.name,
@@ -394,6 +411,8 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
       workflow: wf.id,
       phase: furthest?.id ?? null,
       ready: ready !== null,
+      working,
+      workingOn,
       result: await resultOf(c, ws, record, wf, status, designDoc),
       docs
     }
@@ -580,20 +599,24 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
     return `${out.join('\n')}\n`
   }
 
+  /** Whether an agent in the worktree is working; null when Orca cannot say. */
+  async function agentWorking(ws: ListedWorkspace): Promise<boolean | null> {
+    try {
+      const { agents } = await orca.host.call('agents.list', { workspaceId: ws.id })
+      return agents.some((a) => a.state === 'working')
+    } catch (error) {
+      note('error', `agents.list: ${(error as Error).message}`)
+      return null
+    }
+  }
+
   /** Whether a new chat must wait: another review of the worktree is still with its agent (launched,
    *  its done not yet seen), an agent there is working, or Orca cannot say. */
   async function busy(ws: ListedWorkspace, reviewId: string): Promise<boolean> {
     const launched = (await pendingReviews()).some(
       (r) => r.id !== reviewId && r.path === ws.path && r.launchedAt !== null && !r.resolving
     )
-    if (launched) return true
-    try {
-      const { agents } = await orca.host.call('agents.list', { workspaceId: ws.id })
-      return agents.some((a) => a.state === 'working')
-    } catch (error) {
-      note('error', `agents.list: ${(error as Error).message}; review waits`)
-      return true
-    }
+    return launched || (await agentWorking(ws)) !== false
   }
 
   /** The iterate prompt for a review of `doc`, naming the phase from the document's kind. */
@@ -821,7 +844,17 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
       settingsListener.dispose()
       if (current === self) current = null
     },
+    onAgentState(workspaceId, state) {
+      if (agentState.get(workspaceId) === state) return Promise.resolve()
+      agentState.set(workspaceId, state)
+      if (!conf) return Promise.resolve()
+      return enqueue(async () => {
+        const c = conf
+        if (c) await scanWhere(c, (w) => w.id === workspaceId)
+      })
+    },
     onAgentDone(workspaceId, at) {
+      agentState.set(workspaceId, 'done')
       doneAt.set(workspaceId, at)
       if (!conf) return Promise.resolve()
       return enqueue(async () => {

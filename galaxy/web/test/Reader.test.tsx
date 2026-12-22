@@ -5,7 +5,7 @@ import type { Comment } from '@protocol'
 import { openDoc } from '../src/api'
 import { applyEvent, openReader, reader, setGalaxy, setReaderComments, setReaderText, tasks, view } from '../src/state'
 import { CommentList } from '../src/ui/CommentList'
-import { Reader } from '../src/ui/Reader'
+import { countBySection, Reader, tocEntries } from '../src/ui/Reader'
 import { reset, task } from './fixtures'
 
 const DOC = '04-prd-x.md'
@@ -100,6 +100,49 @@ function type(value: string) {
   area.value = value
   area.dispatchEvent(new Event('input', { bubbles: true }))
 }
+
+describe('table of contents', () => {
+  it('lists h1–h3 with their level, and counts open comments per section', () => {
+    open([comment('c1', 5, 'draft'), comment('c2', 7, 'delivered'), comment('c3', 5, 'resolved'), comment('c4', 1, 'sent')])
+    const items = [...root.querySelectorAll('.toc [data-toc]')]
+    expect(items.map((a) => [a.getAttribute('data-toc'), a.className.match(/lvl\d/)?.[0], a.querySelector('span')?.textContent])).toEqual([
+      ['1', 'lvl0', 'PRD'],
+      ['3', 'lvl1', 'Problem'],
+    ])
+    // Lines 5 and 7 are under Problem; the resolved one does not count.
+    expect(items.map((a) => a.querySelector('.toccount')?.textContent ?? '')).toEqual(['1', '2'])
+    expect(root.querySelector('#reader')!.classList.contains('has-toc')).toBe(true)
+  })
+
+  it('scrolls to the heading on click', () => {
+    open()
+    const scroll = vi.fn()
+    block(3).scrollIntoView = scroll
+    act(() => (root.querySelector('.toc [data-toc="3"]') as HTMLElement).click())
+    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+  })
+
+  it('is left out for a document with fewer than two headings', () => {
+    openReader('a', DOC)
+    setReaderText('a', DOC, '# Only\n\nText.\n')
+    mount()
+    expect(root.querySelector('.toc')).toBeNull()
+    expect(root.querySelector('#reader')!.classList.contains('has-toc')).toBe(false)
+  })
+
+  it('tocEntries skips deeper headings and empty ones; countBySection skips lines before the first heading', () => {
+    const b = (line: number, tag: string, text: string) => ({ line, tag, text, html: '' })
+    const entries = tocEntries([b(1, 'p', 'intro'), b(3, 'h2', 'A'), b(5, 'h4', 'deep'), b(7, 'h3', ' '), b(9, 'h3', 'B')])
+    expect(entries).toEqual([
+      { line: 3, level: 2, text: 'A' },
+      { line: 9, level: 3, text: 'B' },
+    ])
+    expect([...countBySection(entries, [1, 3, 5, 9, 12])]).toEqual([
+      [3, 2],
+      [9, 2],
+    ])
+  })
+})
 
 describe('Reader', () => {
   it('renders each block with its source line', () => {

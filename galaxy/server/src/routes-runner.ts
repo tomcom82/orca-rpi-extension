@@ -127,6 +127,8 @@ export function parseTaskState(body: unknown): TaskState | null {
   if (
     !str(b.project) || !str(b.worktree) || !strOrNull(b.branch) || !str(b.taskDir) || !str(b.workflow) ||
     !strOrNull(b.phase) || typeof b.ready !== 'boolean' || !resultOk ||
+    (b.working !== undefined && typeof b.working !== 'boolean') ||
+    (b.workingOn !== undefined && !strOrNull(b.workingOn)) ||
     !Array.isArray(b.docs) || !b.docs.every(str)
   ) {
     return null
@@ -140,6 +142,8 @@ export function parseTaskState(body: unknown): TaskState | null {
     workflow: b.workflow,
     phase: b.phase,
     ready: b.ready,
+    working: b.working === true,
+    workingOn: b.working === true && typeof b.workingOn === 'string' ? b.workingOn : null,
     result: r ? { kind: r.kind, url: r.url } : null,
     docs: [...b.docs],
   }

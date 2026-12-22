@@ -54,6 +54,23 @@ describe('SidePanel', () => {
     expect(root.querySelector('[data-task="a"]')).not.toBeNull()
   })
 
+  it('says "agent working" for a worktree whose agent works, over ready and in progress', () => {
+    setGalaxy([
+      {
+        name: 'orca-rpi-extension',
+        tasks: [task('a', { working: true }), task('b', { ready: true, working: true }), task('c', { ready: true }), task('d')],
+      },
+    ])
+    act(() => render(<SidePanel />, root))
+    act(() => (root.querySelector('[data-project]') as HTMLElement).click())
+    const state = (id: string) => root.querySelector(`[data-task="${id}"] .state`)
+    expect(state('a')?.textContent).toBe('agent working')
+    expect(state('a')?.className).toContain('busy')
+    expect(state('b')?.textContent).toBe('agent working')
+    expect(state('c')?.textContent).toBe('ready for review')
+    expect(state('d')?.textContent).toBe('in progress')
+  })
+
   it('links a planet’s result in a new tab', () => {
     const url = 'http://localhost:8787/#/tasks/a/docs/task-a.md'
     setGalaxy([{ name: 'orca-rpi-extension', tasks: [task('a', { workflow: 'egm', result: { kind: 'doc', url } })] }])

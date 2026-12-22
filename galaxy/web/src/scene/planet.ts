@@ -1,13 +1,18 @@
 // A worktree's task as a planet on its age-ring orbit. Its surface is drawn on the GPU from 3D noise
 // in object space: gas bands, continents, lava or ice, picked from a hash of the task id. It spins
 // on a tilted axis (spin as a uniform, tilt in the model matrix) and is lit by its own sun only.
-// A status ring around it pulses yellow when the task is ready for review.
+// A status ring around it pulses yellow when the task is ready for review. While an agent in the
+// worktree is working, a bright worker moon races around it with a fading comet trail.
 import {
   AdditiveBlending,
-  type Color,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
   Group,
   Mesh,
   MeshBasicMaterial,
+  Points,
+  PointsMaterial,
   ShaderMaterial,
   SphereGeometry,
   Sprite,
@@ -40,7 +45,23 @@ const hitMaterial = new MeshBasicMaterial({ visible: false })
 export const ORBITS = [30, 47, 64] as const
 const TILTS = [0.4, -0.25, 0.15, 0.55, -0.1]
 
-const STATUS_COLOR: Record<TaskStatus, string> = { ready: COLORS.ready, done: COLORS.done, working: COLORS.work }
+const STATUS_COLOR: Record<TaskStatus, string> = { ready: COLORS.ready, done: COLORS.done, working: COLORS.work, busy: COLORS.busy }
+
+/** The worker moon: laps per second, orbit in planet radii, trail length and the time it spans. */
+const MOON_LAPS = 0.85
+const MOON_ORBIT = 1.9
+const TRAIL_POINTS = 48
+const TRAIL_SECONDS = 0.45
+const MOON_COLOR = new Color('#d6ecff')
+
+/** Where the worker moon is at `t` seconds, in the planet's frame: a tilted circle. */
+export function moonAt(t: number, radius: number, tilt: number, out = new Vector3()): Vector3 {
+  const a = t * MOON_LAPS * Math.PI * 2
+  const r = radius * MOON_ORBIT
+  const x = Math.cos(a) * r
+  const z = Math.sin(a) * r
+  return out.set(x, z * Math.sin(tilt), z * Math.cos(tilt))
+}
 
 const SURFACES: Record<PlanetKind, string> = { gas: gasFrag, rock: rockFrag, lava: lavaFrag, ice: iceFrag }
 
@@ -83,6 +104,10 @@ export class Planet {
   private readonly halo: Sprite
   private readonly glow: Sprite
   private readonly spin: number
+  /** The worker moon and its trail; shown only while an agent works. */
+  private readonly moon: Sprite
+  private readonly trail: Points
+  private readonly moonTilt: number
   private task: TaskView
   private ring = 0
   private slot = 0
@@ -114,6 +139,38 @@ export class Planet {
     this.halo = new Sprite(new SpriteMaterial({ map: ringTexture(), transparent: true, depthWrite: false, blending: AdditiveBlending }))
     this.group.add(this.halo)
 
+    // Each planet's moon orbits on its own slant, so two busy planets do not move in step.
+    this.moonTilt = 0.35 + ((h >>> 14) % 5) * 0.22
+    this.moon = new Sprite(
+      new SpriteMaterial({ map: glowTexture(), color: MOON_COLOR, transparent: true, depthWrite: false, blending: AdditiveBlending }),
+    )
+    this.moon.scale.setScalar(this.radius * 0.9)
+    this.moon.visible = false
+    this.group.add(this.moon)
+    // The trail: points along the path the moon just took, fading to black (invisible when added).
+    const trail = new BufferGeometry()
+    trail.setAttribute('position', new BufferAttribute(new Float32Array(TRAIL_POINTS * 3), 3))
+    const colors = new Float32Array(TRAIL_POINTS * 3)
+    for (let i = 0; i < TRAIL_POINTS; i++) {
+      const fade = (1 - i / TRAIL_POINTS) ** 1.6
+      colors.set([MOON_COLOR.r * fade, MOON_COLOR.g * fade, MOON_COLOR.b * fade], i * 3)
+    }
+    trail.setAttribute('color', new BufferAttribute(colors, 3))
+    this.trail = new Points(
+      trail,
+      new PointsMaterial({
+        map: glowTexture(),
+        size: this.radius * 0.55,
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        blending: AdditiveBlending,
+      }),
+    )
+    this.trail.visible = false
+    this.trail.frustumCulled = false
+    this.group.add(this.trail)
+
     this.hit = new Mesh(hitGeometry, hitMaterial)
     this.hit.scale.setScalar(this.radius * 2.2)
     this.hit.userData.pick = { kind: 'planet', project: task.project, taskId: task.id } satisfies Pick3D
@@ -142,11 +199,36 @@ export class Planet {
     const { angle, radius } = this.orbitAt(t)
     this.place(angle, radius, 1)
     this.turn(t, light)
-    const ready = this.task.ready
-    const wave = Math.sin(t * 4)
+    const status = statusOf(this.task)
     const material = this.halo.material as SpriteMaterial
-    material.opacity = ready ? 0.5 + wave * 0.35 : 0.6
-    this.halo.scale.setScalar(this.radius * (ready ? 3 + wave * 0.15 : 2.7))
+    if (status === 'ready') {
+      // A quick pulse: waiting for you.
+      const wave = Math.sin(t * 4)
+      material.opacity = 0.5 + wave * 0.35
+      this.halo.scale.setScalar(this.radius * (3 + wave * 0.15))
+    } else {
+      material.opacity = 0.6
+      this.halo.scale.setScalar(this.radius * 2.7)
+    }
+    this.updateMoon(t, status === 'busy')
+  }
+
+  /** Races the worker moon around the planet and lays its trail along the path just taken. */
+  private updateMoon(t: number, busy: boolean): void {
+    const show = busy && this.halo.visible
+    this.moon.visible = show
+    this.trail.visible = show
+    if (!show) return
+    moonAt(t, this.radius, this.moonTilt, this.moon.position)
+    // A faint flicker, as if it is busy.
+    ;(this.moon.material as SpriteMaterial).opacity = 0.85 + Math.sin(t * 23) * 0.15
+    const position = this.trail.geometry.getAttribute('position') as BufferAttribute
+    const point = new Vector3()
+    for (let i = 0; i < TRAIL_POINTS; i++) {
+      moonAt(t - (i / TRAIL_POINTS) * TRAIL_SECONDS, this.radius, this.moonTilt, point)
+      position.setXYZ(i, point.x, point.y, point.z)
+    }
+    position.needsUpdate = true
   }
 
   /** Puts the planet on its orbit plane, `scale` times its size. */
@@ -172,5 +254,8 @@ export class Planet {
     this.material.dispose()
     ;(this.halo.material as SpriteMaterial).dispose()
     ;(this.glow.material as SpriteMaterial).dispose()
+    ;(this.moon.material as SpriteMaterial).dispose()
+    this.trail.geometry.dispose()
+    ;(this.trail.material as PointsMaterial).dispose()
   }
 }

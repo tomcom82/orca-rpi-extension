@@ -67,6 +67,25 @@ describe('PhasePie', () => {
     expect(link.textContent).toContain('pull request')
   })
 
+  it('shows the slice an agent works on in blue, says so, and circles a worker moon', () => {
+    const docs = ['02-research-questions-x.md', '03-research-x.md', '04-prd-x.md']
+    const el = mount(<PhasePie now={NOW} task={task('a', { workflow: 'prd', phase: 'prd', docs, working: true, workingOn: 'tdd' })} />)
+    const busy = el.querySelector('path[data-working]')!
+    expect(busy.getAttribute('data-phase')).toBe('tdd')
+    expect(busy.getAttribute('fill')).toBe('#60a5fa')
+    expect(busy.getAttribute('class')).toContain('working')
+    expect(el.querySelectorAll('path[data-working]')).toHaveLength(1)
+    expect(el.querySelector('[data-moon]')).not.toBeNull()
+    expect(el.textContent).toContain('agent working')
+  })
+
+  it('no agent working: no blue slice and no moon', () => {
+    const el = mount(<PhasePie now={NOW} task={task('a', { phase: 'prd', docs: ['04-prd-x.md'] })} />)
+    expect(el.querySelector('path[data-working]')).toBeNull()
+    expect(el.querySelector('[data-moon]')).toBeNull()
+    expect(el.textContent).not.toContain('agent working')
+  })
+
   it('does not link a result that is not http(s)', () => {
     const el = mount(<PhasePie now={NOW} task={task('a', { phase: 'pr', result: { kind: 'pr', url: 'javascript:alert(1)' } })} />)
     expect(el.querySelector('a')).toBeNull()

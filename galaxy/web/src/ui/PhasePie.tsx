@@ -1,6 +1,7 @@
 // The flat view of a planet: its workflow as a ring of phase slices. A slice fills once its phase is
 // written; the phase waiting for review glows yellow. A written slice opens its newest document in
-// the reader; a finished task links its result (PR or design doc) in the middle.
+// the reader; a finished task links its result (PR or design doc) in the middle. While an agent in
+// the worktree works, its slice glows blue and a worker moon circles the pie, as around the planet.
 import type { TaskView } from '@protocol'
 import { DOC_NAME_PATTERN, RESULT_URL_PATTERN } from '@protocol'
 import { openDoc } from '../api'
@@ -41,6 +42,24 @@ export function sliceDoc(slice: PhaseSlice): string | null {
   return [...slice.docs].reverse().find((name) => DOC_NAME_PATTERN.test(name)) ?? null
 }
 
+/** The pie's worker moon: a spark circling just outside the ring with a fading trail, once a
+ *  second, as the 3D moon circles a busy planet. */
+function WorkerMoon() {
+  const r = R + 16
+  const trail = Array.from({ length: 14 }, (_, i) => i)
+  return (
+    <g class="moon" data-moon="">
+      <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1.2s" repeatCount="indefinite" />
+      {trail.map((i) => {
+        // Behind the spark, against the direction it turns.
+        const [x, y] = polar(r, -(i + 1) * 0.045)
+        return <circle key={i} cx={fmt(x)} cy={fmt(y)} r={fmt(5 - i * 0.3)} fill={COLORS.busy} opacity={fmt(0.55 * (1 - i / 14))} />
+      })}
+      <circle cx="0" cy={-r} r="7" fill="#d6ecff" class="spark" />
+    </g>
+  )
+}
+
 export function PhasePie({ task, now = Date.now() }: { task: TaskView; now?: number }) {
   const slices = phaseSlices(task)
   const step = (2 * Math.PI) / Math.max(1, slices.length)
@@ -49,6 +68,7 @@ export function PhasePie({ task, now = Date.now() }: { task: TaskView; now?: num
   const result = safeResult(task)
 
   const written = slices.filter((s) => s.state !== 'missing').length
+  const busy = slices.find((s) => s.working)
 
   return (
     <div class="piewrap">
@@ -60,39 +80,42 @@ export function PhasePie({ task, now = Date.now() }: { task: TaskView; now?: num
       </div>
     <svg class="pie" viewBox="-280 -280 560 560" role="img" aria-label={`Phases of ${task.worktree}`}>
       {slices.map((slice, k) => {
-        const ready = slice.state === 'ready'
+        const working = slice.working
+        const ready = slice.state === 'ready' && !working
         const written = slice.state !== 'missing'
         const doc = sliceDoc(slice)
         const [lx, ly] = polar((R + R0) / 2, (k + 0.5) * step)
         return (
           <g key={slice.id}>
             <path
-              class={doc ? 'slice link' : 'slice'}
+              class={`slice${doc ? ' link' : ''}${working ? ' working' : ''}`}
               data-phase={slice.id}
               data-state={slice.state}
+              data-working={working ? '' : undefined}
               d={slicePath(k, step)}
-              fill={ready ? COLORS.ready : written ? `rgba(${glow},.55)` : '#ffffff08'}
-              stroke={written ? `rgb(${glow})` : '#ffffff22'}
+              fill={working ? COLORS.busy : ready ? COLORS.ready : written ? `rgba(${glow},.55)` : '#ffffff08'}
+              stroke={working ? COLORS.busy : written ? `rgb(${glow})` : '#ffffff22'}
               onClick={doc ? () => void openDoc(task.id, doc) : undefined}
             >
               <title>{doc ?? slice.title}</title>
             </path>
-            <text x={fmt(lx)} y={fmt(ly)} text-anchor="middle" class={ready ? 'slicelabel on-ready' : 'slicelabel'}>
+            <text x={fmt(lx)} y={fmt(ly)} text-anchor="middle" class={ready ? 'slicelabel on-ready' : working ? 'slicelabel on-working' : 'slicelabel'}>
               {slice.short}
             </text>
-            <text x={fmt(lx)} y={fmt(ly + 14)} text-anchor="middle" class={ready ? 'slicesub on-ready' : 'slicesub'}>
-              {ready ? 'ready for review' : written ? 'written' : '—'}
+            <text x={fmt(lx)} y={fmt(ly + 14)} text-anchor="middle" class={ready ? 'slicesub on-ready' : working ? 'slicesub on-working' : 'slicesub'}>
+              {working ? 'agent working' : ready ? 'ready for review' : written ? 'written' : '—'}
             </text>
           </g>
         )
       })}
-      <circle r={R0 - 8} fill="#0b0d18" stroke="#ffffff22" />
+      {busy && <WorkerMoon />}
+      <circle r={R0 - 8} fill="#0b0d18" stroke={busy ? COLORS.busy : '#ffffff22'} />
       <text y={result ? -6 : 4} text-anchor="middle" class="slicelabel">
         {written} / {slices.length}
       </text>
       {!result && (
-        <text y="18" text-anchor="middle" class="slicesub">
-          phases written
+        <text y="18" text-anchor="middle" class={busy ? 'slicesub busy' : 'slicesub'}>
+          {busy ? 'agent working' : 'phases written'}
         </text>
       )}
       {result && (

@@ -59,7 +59,7 @@ function GalaxyList({ list }: { list: ProjectView[] }) {
   )
 }
 
-const STATUS_TEXT = { ready: 'ready for review', working: 'in progress' } as const
+const STATUS_TEXT = { ready: 'ready for review', working: 'in progress', busy: 'agent working' } as const
 
 function SystemList({ project }: { project: ProjectView | undefined }) {
   if (!project) return null

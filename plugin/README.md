@@ -91,8 +91,8 @@ default; while it is off, RPI Runner sends nothing and works as described above.
   sends its tasks as new planets (closed tasks stay closed, as an archive).
 - **What it sends**, every 15 s and when an agent finishes: for each worktree except a project's
   main checkout, the top-level `.md` files of each task directory (and EGM's design doc), plus the
-  task's project, worktree, branch, workflow, furthest phase, whether it is ready for review, and
-  its result. Only changed documents are sent. A task is ready when its phase needs your sign-off
+  task's project, worktree, branch, workflow, furthest phase, whether it is ready for review,
+  whether an agent in the worktree is working (sent as soon as one starts or stops), and its result. Only changed documents are sent. A task is ready when its phase needs your sign-off
   and its agent reported done (or the document went 30 s unchanged). Once the PR phase has started,
   the result is the pull request `gh pr view` finds in the worktree (needs `gh` logged in; asked
   every two minutes until it names one); before

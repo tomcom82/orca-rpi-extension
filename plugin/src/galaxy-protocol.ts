@@ -30,6 +30,12 @@ export type TaskState = {
   /** The furthest done phase. */
   phase: string | null
   ready: boolean
+  /** An agent in the worktree is working right now. Optional: a runner from before it sends none,
+   *  which reads as false. */
+  working?: boolean
+  /** The phase that agent works on, when RPI Runner knows it: the reviewed document's phase for an
+   *  iterate chat, else the phase it launched last. Null or missing: unknown. */
+  workingOn?: string | null
   result: { kind: 'pr' | 'doc'; url: string } | null
   /** File names present in the task directory. */
   docs: string[]

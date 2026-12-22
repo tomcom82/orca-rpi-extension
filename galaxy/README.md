@@ -2,7 +2,7 @@
 
 A website that shows the team's RPI work as a 3D galaxy. Each project with active worktrees is a
 star, each worktree with RPI documents is a planet, and a planet glows yellow when its document is
-ready for review. The lead opens the document rendered, comments on paragraphs and presses **Send
+ready for review and breathes blue while an agent in its worktree is working. The lead opens the document rendered, comments on paragraphs and presses **Send
 review**; RPI Runner hands the comments to a new iterate chat in that worktree, and the revised
 document comes back with the comments resolved.
 
