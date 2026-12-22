@@ -3,7 +3,7 @@ import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Comment } from '@protocol'
 import { openDoc } from '../src/api'
-import { applyEvent, openReader, reader, setGalaxy, setReaderComments, setReaderText, tasks, view } from '../src/state'
+import { applyEvent, openReader, pendingLine, reader, setGalaxy, setReaderComments, setReaderText, tasks, view } from '../src/state'
 import { CommentList } from '../src/ui/CommentList'
 import { countBySection, Reader, tocEntries } from '../src/ui/Reader'
 import { reset, task } from './fixtures'
@@ -145,6 +145,23 @@ describe('table of contents', () => {
 })
 
 describe('Reader', () => {
+  it('scrolls to the line a reloaded URL names, once, to the block holding it', () => {
+    const scrolled: string[] = []
+    // jsdom has no scrollIntoView.
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.getAttribute('data-blk') ?? '')
+    }
+    try {
+      pendingLine.value = 6
+      open()
+      // Line 6 is the blank after block 5, so block 5 is where it was.
+      expect(scrolled).toEqual(['5'])
+      expect(pendingLine.value).toBeNull()
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
+    }
+  })
+
   it('renders each block with its source line', () => {
     open()
     expect([...root.querySelectorAll('[data-blk]')].map((b) => b.getAttribute('data-blk'))).toEqual(['1', '3', '5', '7'])

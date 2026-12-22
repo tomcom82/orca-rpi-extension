@@ -1,7 +1,7 @@
 // The server's in-memory read model. S3 is the source of truth: load() rebuilds the index from the
 // store, and the server, the only writer of tasks, keeps it current by applying each write.
 import { createHash } from 'node:crypto'
-import type { Comment, CommentState, Project, Review, TaskView } from '@protocol'
+import type { Comment, CommentState, Project, Review, StartRequest, StartView, TaskView } from '@protocol'
 import type { BlobStore } from './store'
 
 /** keys/<keyId>.json. Only the SHA-256 of the key is stored. */
@@ -17,6 +17,11 @@ export type ReviewRecord = { id: string; doc: string; commentIds: string[]; crea
 
 /** tasks/<id>/comments/<doc>/<time>-edit-<eid>.json: new text for a draft; the newest edit wins. */
 export type EditRecord = { id: string; doc: string; commentId: string; text: string; createdAt: string }
+
+/** tasks/<id>/starts/<time>-<sid>.json: the lead pressed Start <phase> on the website. */
+export type StartRecord = { id: string; phase: string; createdAt: string }
+/** RPI Runner's answer, `<sid>.started` or `<sid>.refused` beside it; refused carries the reason. */
+export type StartAnswer = { state: 'started' | 'refused'; reason: string | null }
 
 /** Comment ids, as the server makes them. */
 export const COMMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
@@ -35,6 +40,8 @@ export type IndexWrite =
   | { kind: 'review'; taskId: string; review: ReviewRecord }
   | { kind: 'edit'; taskId: string; commentId: string; text: string }
   | { kind: 'marker'; taskId: string; commentId: string; marker: Marker }
+  | { kind: 'start'; taskId: string; start: StartRecord }
+  | { kind: 'startAnswer'; taskId: string; startId: string; answer: StartAnswer }
 
 export const taskKey = (taskId: string) => `tasks/${taskId}/task.json`
 export const docKey = (taskId: string, name: string) => `tasks/${taskId}/docs/${name}`
@@ -50,6 +57,8 @@ export const editKey = (taskId: string, doc: string, at: Date, id: string) =>
   `${commentDir(taskId, doc)}/${keyTime(at)}-edit-${id}.json`
 export const markerKey =(taskId: string, doc: string, commentId: string, marker: Marker) =>
   `${commentDir(taskId, doc)}/${commentId}.${marker}`
+export const startKey = (taskId: string, at: Date, id: string) => `tasks/${taskId}/starts/${keyTime(at)}-${id}.json`
+export const startAnswerKey = (taskId: string, id: string, state: StartAnswer['state']) => `tasks/${taskId}/starts/${id}.${state}`
 
 /** Comments, reviews and markers of one task. */
 type TaskComments = {
@@ -71,11 +80,20 @@ export class GalaxyIndex {
   private readonly keys = new Map<string, KeyRecord>()
   private readonly revoked = new Set<string>()
   private readonly comments = new Map<string, TaskComments>()
+  /** Start requests per task, oldest first, and RPI Runner's answers by request id. */
+  private readonly starts = new Map<string, StartRecord[]>()
+  private readonly answers = new Map<string, StartAnswer>()
 
   static async load(store: BlobStore): Promise<GalaxyIndex> {
     const index = new GalaxyIndex()
     const commentKeys: { taskId: string; name: string; key: string }[] = []
+    const startKeys: { taskId: string; name: string; key: string }[] = []
     for await (const key of store.list('tasks/')) {
+      const start = /^tasks\/([^/]+)\/starts\/([^/]+)$/.exec(key)
+      if (start) {
+        startKeys.push({ taskId: start[1]!, name: start[2]!, key })
+        continue
+      }
       const comment = /^tasks\/([^/]+)\/comments\/[^/]+\/([^/]+)$/.exec(key)
       if (comment) {
         commentKeys.push({ taskId: comment[1]!, name: comment[2]!, key })
@@ -111,6 +129,21 @@ export class GalaxyIndex {
       }
     }
     for (const edit of edits) index.apply(edit)
+    for (const { taskId, name, key } of startKeys) {
+      const task = index.tasks.get(taskId)
+      if (!task || task.closedAt) continue
+      const answer = /^([^/]+)\.(started|refused)$/.exec(name)
+      if (answer) {
+        const body = parse<{ reason?: unknown }>(await store.get(key))
+        const reason = typeof body?.reason === 'string' ? body.reason : null
+        index.apply({ kind: 'startAnswer', taskId, startId: answer[1]!, answer: { state: answer[2] as StartAnswer['state'], reason } })
+        continue
+      }
+      const body = parse<StartRecord>(await store.get(key))
+      if (body?.id && typeof body.phase === 'string') {
+        index.apply({ kind: 'start', taskId, start: { id: body.id, phase: body.phase, createdAt: body.createdAt } })
+      }
+    }
     await index.reloadKeys(store)
     return index
   }
@@ -159,6 +192,13 @@ export class GalaxyIndex {
       }
       case 'marker':
         this.commentsOf(write.taskId)[write.marker].add(write.commentId)
+        return
+      case 'start':
+        this.starts.set(write.taskId, [...(this.starts.get(write.taskId) ?? []), write.start])
+        return
+      case 'startAnswer':
+        // The first answer stands: a request is started or refused once.
+        if (!this.answers.has(write.startId)) this.answers.set(write.startId, write.answer)
         return
     }
   }
@@ -218,6 +258,40 @@ export class GalaxyIndex {
     return this.tasks.get(taskId)
   }
 
+  /** The task as the website gets it: with its latest Start request. */
+  served(task: TaskView): TaskView {
+    return { ...task, start: this.latestStart(task.id) }
+  }
+
+  /** The task's latest Start request with its state; null when there is none. */
+  latestStart(taskId: string): StartView | null {
+    const record = this.starts.get(taskId)?.at(-1)
+    return record ? this.startView(record) : null
+  }
+
+  /** One Start request of the task, by id. */
+  start(taskId: string, startId: string): StartView | null {
+    const record = this.starts.get(taskId)?.find((s) => s.id === startId)
+    return record ? this.startView(record) : null
+  }
+
+  private startView(record: StartRecord): StartView {
+    const answer = this.answers.get(record.id)
+    return { ...record, state: answer?.state ?? 'waiting', reason: answer?.reason ?? null }
+  }
+
+  /** Waiting Start requests of the owner's open tasks, oldest first: what RPI Runner should start. */
+  waitingStarts(owner: string): StartRequest[] {
+    const out: StartRequest[] = []
+    for (const task of this.openTasks()) {
+      if (task.owner !== owner) continue
+      for (const record of this.starts.get(task.id) ?? []) {
+        if (!this.answers.has(record.id)) out.push({ id: record.id, taskId: task.id, phase: record.phase, createdAt: record.createdAt })
+      }
+    }
+    return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  }
+
   /** Every task with no closedAt, oldest first. */
   openTasks(): TaskView[] {
     return [...this.tasks.values()]
@@ -235,7 +309,7 @@ export class GalaxyIndex {
     }
     return [...byName.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, tasks]) => ({ name, tasks }))
+      .map(([name, tasks]) => ({ name, tasks: tasks.map((t) => this.served(t)) }))
   }
 
   /** The owner name of a live (not revoked) key, from the key's SHA-256. */

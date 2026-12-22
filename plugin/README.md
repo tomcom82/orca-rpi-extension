@@ -102,6 +102,12 @@ default; while it is off, RPI Runner sends nothing and works as described above.
   in that worktree is working and no earlier review there is still with its agent, then starts a new chat with `/rpi iterate the <phase> <task dir>;
   apply the review in <file>`. When that chat finishes with the document changed, the revision is
   sent and the comments show resolved. Review files are never sent back.
+- **Start from the galaxy**: a planet's **Start <next phase>** button asks RPI Runner to start
+  that phase. On the next inbox poll (within 10 s, while Orca runs) RPI Runner starts it exactly as
+  its own Start button would: same prompt, same chat, same check that no start is already under
+  way. If that is not the phase it would start now (another task directory is chosen in the panel,
+  or the phase already started), it refuses, and the galaxy shows why. A new task still starts in
+  Orca, as it needs a task description.
 - **Permissions**: the sync adds `secrets:own` (for the API key), so Orca asks to approve the
   plugin again on update, even while the sync stays off.
 - **Switch off**: turn off **Sync to galaxy server**. The sync stops at once: no timers, no requests.

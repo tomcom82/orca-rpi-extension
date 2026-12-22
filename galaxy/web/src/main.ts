@@ -1,9 +1,10 @@
 // Boot: the overlay, the 3D scene, the first load and the live event stream.
 import { effect } from '@preact/signals'
 import { h, render } from 'preact'
-import { loadGalaxy, openDoc, openEvents } from './api'
+import { loadGalaxy, openEvents } from './api'
+import { startRouter } from './router'
 import { GalaxyScene } from './scene/scene'
-import { back, docFromHash, tasks, view } from './state'
+import { back, view } from './state'
 import { App } from './ui/App'
 import './style.css'
 
@@ -33,14 +34,10 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape') back()
 })
 
-/** A link to a document (`#/tasks/<id>/docs/<name>`, an EGM task's result) opens it in the reader. */
-function followHash(): void {
-  const link = docFromHash(location.hash)
-  if (link && tasks.value.has(link.taskId)) void openDoc(link.taskId, link.doc)
-}
-
+// The URL names the view: a reload or a shared link opens the same star, planet or document,
+// scrolled where it was. It waits for the tasks, or every link would fall back to the galaxy.
+// A failed load leaves the URL alone, so a reload once the server is back still opens it.
 loadGalaxy()
-  .then(followHash)
+  .then(startRouter)
   .catch((error) => console.error('galaxy: loading failed', error))
-addEventListener('hashchange', followHash)
 openEvents()

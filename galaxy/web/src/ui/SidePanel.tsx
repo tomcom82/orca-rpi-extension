@@ -2,7 +2,8 @@
 // and while reading, the document's comments with Send review.
 import type { TaskView } from '@protocol'
 import { DOC_NAME_PATTERN } from '@protocol'
-import { openDoc } from '../api'
+import { useState } from 'preact/hooks'
+import { openDoc, startPhase } from '../api'
 import { starLook } from '../palette'
 import {
   ageDays,
@@ -11,7 +12,9 @@ import {
   openPlanet,
   openSystem,
   otherDocs,
+  nextPhase,
   phaseSlices,
+  phaseTitle,
   plural,
   projects,
   stateLabel,
@@ -157,9 +160,53 @@ function PlanetDocs({ task }: { task: TaskView | undefined }) {
           Review {readyDoc}
         </button>
       )}
+      <StartNext task={task} />
       <p class="hint">
         Opens the rendered document. Comment on paragraphs; RPI Runner hands the review to the agent in worktree <b>{task.worktree}</b>.
       </p>
+    </>
+  )
+}
+
+/** Start <next phase>: RPI Runner in that worktree starts it as its own Start button would. Shows
+ *  the request waiting, and why RPI Runner refused one. */
+function StartNext({ task }: { task: TaskView }) {
+  const [error, setError] = useState<string | null>(null)
+  const [pressed, setPressed] = useState(false)
+  const next = nextPhase(task)
+  const start = task.start ?? null
+  const waiting = start?.state === 'waiting'
+  if (waiting) {
+    return (
+      <p class="hint starting" data-start="waiting">
+        Waiting for RPI Runner to start <b>{phaseTitle(start.phase)}</b> in {task.worktree}… It picks this up within about 10 s
+        while Orca runs.
+      </p>
+    )
+  }
+  if (!next) return null
+  async function press(phase: string) {
+    setPressed(true)
+    setError(null)
+    try {
+      await startPhase(task.id, phase)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setPressed(false)
+    }
+  }
+  return (
+    <>
+      <button type="button" class="primary start" data-start-phase={next.id} disabled={pressed} onClick={() => void press(next.id)}>
+        ▶ Start {next.title}
+      </button>
+      {start?.state === 'refused' && start.phase === next.id && (
+        <p class="hint error" data-start="refused">
+          RPI Runner did not start {phaseTitle(start.phase)}: {start.reason}
+        </p>
+      )}
+      {error && <p class="hint error">{error}</p>}
     </>
   )
 }

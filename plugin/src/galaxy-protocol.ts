@@ -13,6 +13,9 @@ export const TASK_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 /** Document names: a top-level Markdown file of the task directory, never a path. */
 export const DOC_NAME_PATTERN = /^[A-Za-z0-9._-]+\.md$/
 
+/** Phase ids, as RPI Runner's workflows name them: `prd`, `structure-outline`, `egm-draft`… */
+export const PHASE_ID_PATTERN = /^[a-z0-9-]{1,40}$/
+
 /** A task's result link: http or https only, as it becomes an `href` on the website. */
 export const RESULT_URL_PATTERN = /^https?:\/\/[^\s]+$/i
 
@@ -50,7 +53,17 @@ export type TaskView = TaskState & {
   createdAt: string
   /** ISO time the worktree went away; a closed task takes no more writes. */
   closedAt: string | null
+  /** The latest Start request from the website, as the server serves it; never in task.json. */
+  start?: StartView | null
 }
+
+/** A Start request: the lead pressed Start <phase> on the website; RPI Runner starts it or says
+ *  why not. `waiting` until it answers. */
+export type StartState = 'waiting' | 'started' | 'refused'
+export type StartView = { id: string; phase: string; createdAt: string; state: StartState; reason: string | null }
+
+/** A waiting Start request, as RPI Runner reads it from `GET /api/starts`. */
+export type StartRequest = { id: string; taskId: string; phase: string; createdAt: string }
 
 /** `GET /api/galaxy`: open tasks grouped by project. */
 export type Project = { name: string; tasks: TaskView[] }
@@ -76,6 +89,7 @@ export type GalaxyEvent =
   | { type: 'task.updated'; task: TaskView }
   | { type: 'task.closed'; taskId: string; project: string; closedAt: string }
   | { type: 'comments.changed'; taskId: string; doc: string }
+  | { type: 'start.changed'; taskId: string; start: StartView | null }
 
 /** The body of every error response. */
 export type ErrorBody = { error: string }

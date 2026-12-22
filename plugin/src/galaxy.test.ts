@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { JsonValue } from 'orca'
 import { afterEach, assert, beforeEach, mockHost, mountWorker, test } from 'orca/testing'
 import * as galaxy from './galaxy'
-import type { Comment, Review, TaskState } from './galaxy-protocol'
+import type { Comment, Review, StartRequest, TaskState } from './galaxy-protocol'
 import * as main from './worker'
 
 const URL = 'http://galaxy.test'
@@ -32,6 +32,10 @@ let inbox: Review[] = []
 let marks: { taskId: string; marker: string; ids: string[] }[] = []
 /** What `agents.list` answers for the worktree. */
 let agents: { state: 'working' | 'blocked' | 'waiting' | 'done' }[] = []
+/** Waiting Start requests, and the answers RPI Runner posted; answers fail with 500 while set. */
+let starts: StartRequest[] = []
+let startAnswers: { taskId: string; id: string; state: string; reason?: string }[] = []
+let answersFail = false
 /** `agents.list` fails while set. */
 let agentsFail = false
 /** The args of each `orca` CLI call. */
@@ -55,6 +59,16 @@ function server(method: string, path: string, body?: string): Response {
   if (method === 'GET' && path === '/api/me') return reply(200, { owner: 'tom' })
   if (method === 'GET' && path === '/api/inbox') {
     return reply(200, inbox.filter((r) => !r.comments.every((c) => delivered(c.id))))
+  }
+  if (method === 'GET' && path === '/api/starts') {
+    return reply(200, starts.filter((st) => !startAnswers.some((a) => a.id === st.id)))
+  }
+  const answer = /^\/api\/tasks\/([^/]+)\/starts\/([^/]+)\/(started|refused)$/.exec(path)
+  if (method === 'POST' && answer) {
+    if (answersFail) return reply(500, { error: 'disk full' })
+    const { reason } = JSON.parse(body ?? '{}') as { reason?: string }
+    startAnswers.push({ taskId: decodeURIComponent(answer[1]), id: decodeURIComponent(answer[2]), state: answer[3], ...(reason ? { reason } : {}) })
+    return reply(200, {})
   }
   const marker = /^\/api\/tasks\/([^/]+)\/comments\/(delivered|resolved)$/.exec(path)
   if (method === 'POST' && marker) {
@@ -93,6 +107,9 @@ beforeEach(async () => {
   marks = []
   agents = []
   agentsFail = false
+  starts = []
+  startAnswers = []
+  answersFail = false
   launches = []
   gh = null
   ghCalls = []
@@ -229,7 +246,7 @@ test('the first scan sends the task, then each document once; the next sends not
   assert.deepEqual(state.docs, ['01-request-x.md', '02-research-questions-x.md'])
   // One timer scans, one polls the inbox; both ran once at start.
   assert.equal(timers, 2)
-  assert.deepEqual(gets, ['/api/me', '/api/inbox'])
+  assert.deepEqual(gets, ['/api/me', '/api/starts', '/api/inbox'])
 
   const status = await worker.request('galaxy.status')
   assert.equal(status.owner, 'tom')
@@ -792,6 +809,67 @@ test('a review of a task this machine does not sync is left alone', async () => 
   assert.deepEqual(launches, [])
   assert.deepEqual(marks, [])
   await assert.rejects(access(join(worktree, REVIEW_FILE)))
+  await worker.deactivate()
+})
+
+// ---------- Start from the galaxy ----------
+
+/** A synced task and the phase RPI Runner's Start button offers for it now. */
+async function startable() {
+  await doc('03-research-x.md')
+  await doc(PRD, PRD_TEXT)
+  const worker = await start()
+  const taskId = taskPuts()[0].path.split('/').pop()!
+  const state = (await worker.request('runner.state')) as { next: { phase: string; title: string } | null }
+  return { worker, taskId, next: state.next! }
+}
+
+test('Start from the galaxy launches the phase as the panel would, and answers started once', async () => {
+  const { worker, taskId, next } = await startable()
+  starts = [{ id: 's1', taskId, phase: next.phase, createdAt: '2026-12-22T10:00:00.000Z' }]
+  await poll()
+  assert.equal(launches.length, 1)
+  assert.match(prompts()[0], /^\/rpi /)
+  assert.ok(launches[0].includes(`path:${worktree}`))
+  assert.deepEqual(startAnswers, [{ taskId, id: 's1', state: 'started' }])
+  // Answered: not read again, not launched again.
+  await poll()
+  assert.equal(launches.length, 1)
+  await worker.deactivate()
+})
+
+test('Start of a phase that is not the next one is refused with the reason, and nothing launches', async () => {
+  const { worker, taskId, next } = await startable()
+  starts = [{ id: 's1', taskId, phase: 'pr', createdAt: '2026-12-22T10:00:00.000Z' }]
+  await poll()
+  assert.deepEqual(launches, [])
+  assert.equal(startAnswers.length, 1)
+  assert.equal(startAnswers[0].state, 'refused')
+  assert.match(startAnswers[0].reason!, new RegExp(`is not the next phase; RPI Runner offers ${next.title}`))
+  await worker.deactivate()
+})
+
+test('an answer the server did not take is sent again, without a second launch', async () => {
+  const { worker, taskId, next } = await startable()
+  starts = [{ id: 's1', taskId, phase: next.phase, createdAt: '2026-12-22T10:00:00.000Z' }]
+  answersFail = true
+  await poll()
+  assert.equal(launches.length, 1)
+  assert.deepEqual(startAnswers, [])
+  answersFail = false
+  await poll()
+  assert.equal(launches.length, 1)
+  assert.deepEqual(startAnswers, [{ taskId, id: 's1', state: 'started' }])
+  assert.deepEqual(Object.keys(worker.host.data().storage).filter((k) => k.startsWith('galaxy:start:')), [])
+  await worker.deactivate()
+})
+
+test('a Start request of a task this machine does not sync is left alone', async () => {
+  const { worker } = await startable()
+  starts = [{ id: 's1', taskId: 'someone-else', phase: 'tdd', createdAt: '2026-12-22T10:00:00.000Z' }]
+  await poll()
+  assert.deepEqual(launches, [])
+  assert.deepEqual(startAnswers, [])
   await worker.deactivate()
 })
 

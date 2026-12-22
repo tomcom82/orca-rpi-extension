@@ -6,7 +6,8 @@
 import { useEffect, useState } from 'preact/hooks'
 import { postComment } from '../api'
 import type { Block } from '../markdown'
-import { back, reader, readerBlocks, taskName, tasks } from '../state'
+import { noteReaderLine } from '../router'
+import { back, pendingLine, reader, readerBlocks, taskName, tasks } from '../state'
 import { CommentBox } from './CommentBox'
 import { Mermaid } from './Mermaid'
 
@@ -89,6 +90,17 @@ function Toc({ entries, open }: { entries: TocEntry[]; open: number[] }) {
   )
 }
 
+/** The first block still showing at the reader's top edge; null while scrolled to the very top. */
+function topLine(scroller: HTMLElement, list: Block[]): number | null {
+  if (scroller.scrollTop < 8) return null
+  const top = scroller.getBoundingClientRect().top + 8
+  for (const b of list) {
+    const el = blockElement(b.line)
+    if (el && el.getBoundingClientRect().bottom > top) return b.line
+  }
+  return null
+}
+
 export function Reader({ taskId, doc }: { taskId: string; doc: string }) {
   const [editing, setEditing] = useState<number | null>(null)
   const task = tasks.value.get(taskId)
@@ -101,6 +113,31 @@ export function Reader({ taskId, doc }: { taskId: string; doc: string }) {
     const counts = c.state === 'resolved' ? resolved : open
     counts.set(c.paragraphLine, (counts.get(c.paragraphLine) ?? 0) + 1)
   }
+
+  // A reloaded URL names the line it was scrolled to: go there once the blocks are drawn.
+  useEffect(() => {
+    const line = pendingLine.value
+    if (line === null || !list.length) return
+    pendingLine.value = null
+    const target = list.filter((b) => b.line <= line).pop()
+    if (target) blockElement(target.line)?.scrollIntoView({ block: 'start' })
+  }, [list])
+
+  // The block at the top while scrolling goes into the URL, so a reload comes back to it.
+  useEffect(() => {
+    const scroller = document.getElementById('reader')
+    if (!scroller) return
+    let frame = 0
+    const onScroll = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => noteReaderLine(topLine(scroller, list)))
+    }
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      cancelAnimationFrame(frame)
+      scroller.removeEventListener('scroll', onScroll)
+    }
+  }, [list])
 
   const entries = tocEntries(list)
   const openLines = comments.filter((c) => c.state !== 'resolved').map((c) => c.paragraphLine)

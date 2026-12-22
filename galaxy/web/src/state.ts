@@ -77,7 +77,9 @@ export function applyEvent(event: GalaxyEvent): void {
         return
       }
       const next = new Map(tasks.value)
-      next.set(event.task.id, event.task)
+      // An event without the start request (an older server) keeps the one known.
+      const start = event.task.start === undefined ? (tasks.value.get(event.task.id)?.start ?? null) : event.task.start
+      next.set(event.task.id, { ...event.task, start })
       batch(() => {
         tasks.value = next
         // A new task brings a dying star back before it explodes.
@@ -92,6 +94,13 @@ export function applyEvent(event: GalaxyEvent): void {
     case 'comments.changed':
       // Only the open reader shows comments; api.ts reloads them (see followEvent and noteComments).
       return
+    case 'start.changed': {
+      const task = tasks.value.get(event.taskId)
+      if (!task) return
+      tasks.value = new Map(tasks.value).set(event.taskId, { ...task, start: event.start })
+      if (event.start?.state === 'refused') toast('RPI Runner did not start ', { b: phaseTitle(event.start.phase) }, ` in ${task.worktree}: ${event.start.reason ?? 'no reason given'}`)
+      return
+    }
   }
 }
 
@@ -334,11 +343,69 @@ function taskProgress(task: Pick<TaskView, 'workflow' | 'docs' | 'taskDir'>) {
 /** The document a link to the galaxy names: `#/tasks/<taskId>/docs/<name>`, as an EGM task's
  *  result link; null for any other hash. */
 export function docFromHash(hash: string): { taskId: string; doc: string } | null {
-  const match = /^#\/tasks\/([^/]+)\/docs\/([^/]+)$/.exec(hash)
-  if (!match) return null
-  try {
-    return { taskId: decodeURIComponent(match[1]!), doc: decodeURIComponent(match[2]!) }
-  } catch {
-    return null
+  const route = routeFromHash(hash)
+  return route.mode === 'reader' ? { taskId: route.taskId, doc: route.doc } : null
+}
+
+/** Where a URL points: the view without its project (the task names it), and for the reader the
+ *  line the document was scrolled to. */
+export type Route =
+  | { mode: 'galaxy' }
+  | { mode: 'system'; project: string }
+  | { mode: 'planet'; taskId: string }
+  | { mode: 'reader'; taskId: string; doc: string; line: number | null }
+
+/** A phase's title, as RPI Runner names it: "TDD", "Structure outline"… */
+export function phaseTitle(id: string): string {
+  return phaseById(id)?.title ?? id
+}
+
+/** The phase Start would start for the task, as RPI Runner's Start button would: the one after its
+ *  furthest done phase. None for a task not yet started (it needs a task description, given in
+ *  Orca), one whose agent is at work, or one with every phase done. */
+export function nextPhase(task: Pick<TaskView, 'workflow' | 'phase' | 'working'>): { id: string; title: string } | null {
+  if (!task.phase || task.working) return null
+  const phases = findWorkflow(task.workflow).phases
+  const at = phases.indexOf(task.phase)
+  const id = at < 0 ? undefined : phases[at + 1]
+  return id ? { id, title: phaseTitle(id) } : null
+}
+
+/** The URL hash of a view: `#/`, `#/projects/<name>`, `#/tasks/<id>`, `#/tasks/<id>/docs/<name>`,
+ *  the reader's with `?line=<n>` once scrolled. A reload or a shared link opens the same place. */
+export function hashOf(v: View, line: number | null = null): string {
+  const e = encodeURIComponent
+  switch (v.mode) {
+    case 'galaxy':
+      return '#/'
+    case 'system':
+      return `#/projects/${e(v.project)}`
+    case 'planet':
+      return `#/tasks/${e(v.taskId)}`
+    case 'reader':
+      return `#/tasks/${e(v.taskId)}/docs/${e(v.doc)}${line && line > 1 ? `?line=${line}` : ''}`
   }
 }
+
+/** The route a hash names; anything unknown or malformed is the galaxy. */
+export function routeFromHash(hash: string): Route {
+  const [path = '', query = ''] = hash.replace(/^#/, '').split('?')
+  const parts = path.split('/').filter(Boolean)
+  let decoded: string[]
+  try {
+    decoded = parts.map((p) => decodeURIComponent(p))
+  } catch {
+    return { mode: 'galaxy' }
+  }
+  const [a, b, c, d] = decoded
+  if (parts.length === 2 && a === 'projects') return { mode: 'system', project: b! }
+  if (parts.length === 2 && a === 'tasks') return { mode: 'planet', taskId: b! }
+  if (parts.length === 4 && a === 'tasks' && c === 'docs') {
+    const n = Number(new URLSearchParams(query).get('line'))
+    return { mode: 'reader', taskId: b!, doc: d!, line: Number.isInteger(n) && n > 0 ? n : null }
+  }
+  return { mode: 'galaxy' }
+}
+
+/** A reader line to scroll to once the document is drawn, from a reloaded URL. */
+export const pendingLine = signal<number | null>(null)

@@ -507,7 +507,21 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // A no-op while "Sync to galaxy server" is off or the URL or key is missing.
   sync?.stop()
-  const galaxy = (sync = startGalaxySync(orca))
+  /** Start <phase> pressed on the galaxy: only what the panel's Start button would start now, in
+   *  that worktree and task directory; anything else is refused with the reason, shown there. */
+  async function startFromGalaxy(ws: Workspace, taskDir: string, phase: string): Promise<string> {
+    const { state } = await inspect(ws)
+    const name = phaseById(phase)?.title ?? phase
+    if (state.taskDir !== taskDir) {
+      throw failure(`RPI Runner follows ${state.taskDir ?? 'a new task'} in this worktree, not ${taskDir}; pick it in the RPI Runner panel.`)
+    }
+    if (!state.next) throw failure('Every phase of this task has already started.')
+    if (state.next.phase !== phase) throw failure(`${name} is not the next phase; RPI Runner offers ${state.next.title}.`)
+    if (state.next.needsTask && !state.task.trim()) throw failure(`${name} needs a task description; start it in the RPI Runner panel.`)
+    return startNext(ws)
+  }
+
+  const galaxy = (sync = startGalaxySync(orca, { startPhase: startFromGalaxy }))
 
   orca.events.on('workspace.created', (event) => galaxy.onWorkspaceCreated(event.path))
   orca.events.on('workspace.removed', (event) => galaxy.onWorkspaceRemoved(event.path))

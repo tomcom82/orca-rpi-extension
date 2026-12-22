@@ -4,7 +4,7 @@
 // removes an object: deleting a draft adds a `.deleted` marker.
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { DOC_NAME_PATTERN, TASK_ID_PATTERN, type Comment, type Review, type TaskView } from '@protocol'
+import { DOC_NAME_PATTERN, PHASE_ID_PATTERN, TASK_ID_PATTERN, type Comment, type Review, type StartView, type TaskView } from '@protocol'
 import type { Deps } from './app'
 import {
   COMMENT_ID_PATTERN,
@@ -13,9 +13,11 @@ import {
   editKey,
   markerKey,
   reviewKey,
+  startKey,
   type CommentRecord,
   type EditRecord,
   type ReviewRecord,
+  type StartRecord,
 } from './galaxy-index'
 
 /** Longest comment accepted. */
@@ -40,6 +42,8 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
   /** `<taskId>/<doc>` while its Send review is being written: its drafts cannot change meanwhile. */
   const sending = new Set<string>()
   const sendKey = (taskId: string, doc: string) => `${taskId}/${doc}`
+  /** Tasks whose Start request is being written. */
+  const startWriting = new Set<string>()
 
   /** The open task the website may comment on, or the error response. */
   function commentable(c: Context, taskId: string): TaskView | Response {
@@ -181,6 +185,34 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
     await store.putIfAbsent(markerKey(task.id, comment.doc, commentId, 'deleted'), at, 'application/json')
     events.publish({ type: 'comments.changed', taskId: task.id, doc: comment.doc })
     return c.body(null, 204)
+  })
+
+  /** Start <phase>: asks RPI Runner to start the task's next phase, as its Start button would. One
+   *  request waits at a time; RPI Runner answers started, or refused with the reason. */
+  r.post('/tasks/:taskId/starts', limit, async (c) => {
+    const task = commentable(c, c.req.param('taskId'))
+    if (task instanceof Response) return task
+    const body = (await c.req.json().catch(() => null)) as { phase?: unknown } | null
+    const phase = body?.phase
+    if (typeof phase !== 'string' || !PHASE_ID_PATTERN.test(phase)) return c.json({ error: 'bad phase' }, 400)
+    if (index.latestStart(task.id)?.state === 'waiting' || startWriting.has(task.id)) {
+      return c.json({ error: 'a start is already waiting for RPI Runner' }, 409)
+    }
+    const at = now()
+    const start: StartRecord = { id: newId(), phase, createdAt: at.toISOString() }
+    // A second press while this one is written must not add a second request.
+    startWriting.add(task.id)
+    try {
+      if (!(await store.putIfAbsent(startKey(task.id, at, start.id), JSON.stringify(start, null, 2), 'application/json'))) {
+        return c.json({ error: 'start id already used; send it again' }, 409)
+      }
+      index.apply({ kind: 'start', taskId: task.id, start })
+    } finally {
+      startWriting.delete(task.id)
+    }
+    const view = index.latestStart(task.id)
+    events.publish({ type: 'start.changed', taskId: task.id, start: view })
+    return c.json(view satisfies StartView | null, 201)
   })
 
   r.get('/events', (c) => events.stream(c))

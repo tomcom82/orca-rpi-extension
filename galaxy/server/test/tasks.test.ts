@@ -19,7 +19,8 @@ describe('PUT /api/tasks/:taskId', () => {
     }
     expect(await res.json()).toEqual(expected)
     expect(JSON.parse((await store.get('tasks/t1/task.json'))!)).toEqual(expected)
-    expect(published).toEqual([{ type: 'task.updated', task: expected }])
+    // The website's copy carries the latest Start request; task.json does not.
+    expect(published).toEqual([{ type: 'task.updated', task: { ...expected, start: null } }])
   })
 
   it('keeps createdAt on later updates', async () => {

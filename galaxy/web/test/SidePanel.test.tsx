@@ -71,6 +71,45 @@ describe('SidePanel', () => {
     expect(state('d')?.textContent).toBe('in progress')
   })
 
+  it('Start <next phase> asks RPI Runner to start it, then shows the request waiting', async () => {
+    const posted: { url: string; body: unknown }[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      posted.push({ url, body: JSON.parse(init!.body as string) })
+      return new Response(JSON.stringify({ id: 's1', phase: 'tdd', createdAt: '', state: 'waiting', reason: null }), { status: 201 })
+    })
+    setGalaxy([{ name: 'orca-rpi-extension', tasks: [task('a', { workflow: 'prd', phase: 'prd', ready: true })] }])
+    openPlanet('a')
+    act(() => render(<SidePanel />, root))
+    const button = root.querySelector('[data-start-phase]') as HTMLButtonElement
+    expect(button.getAttribute('data-start-phase')).toBe('tdd')
+    expect(button.textContent).toContain('Start TDD')
+    await act(async () => button.click())
+    expect(posted).toEqual([{ url: '/api/tasks/a/starts', body: { phase: 'tdd' } }])
+
+    // The server's event: waiting, then RPI Runner's answer.
+    act(() => applyEvent({ type: 'start.changed', taskId: 'a', start: { id: 's1', phase: 'tdd', createdAt: '', state: 'waiting', reason: null } }))
+    expect(root.querySelector('[data-start="waiting"]')?.textContent).toContain('Waiting for RPI Runner to start TDD')
+    expect(root.querySelector('[data-start-phase]')).toBeNull()
+    act(() => applyEvent({ type: 'start.changed', taskId: 'a', start: { id: 's1', phase: 'tdd', createdAt: '', state: 'refused', reason: 'TDD is not the next phase' } }))
+    expect(root.querySelector('[data-start="refused"]')?.textContent).toContain('TDD is not the next phase')
+    expect(root.querySelector('[data-start-phase]')).not.toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it('no Start while an agent works, before the first phase, or after the last', () => {
+    setGalaxy([
+      {
+        name: 'orca-rpi-extension',
+        tasks: [task('a', { phase: 'prd', working: true }), task('b', { phase: null }), task('c', { workflow: 'prd', phase: 'pr' })],
+      },
+    ])
+    for (const id of ['a', 'b', 'c']) {
+      openPlanet(id)
+      act(() => render(<SidePanel />, root))
+      expect(root.querySelector('[data-start-phase]')).toBeNull()
+    }
+  })
+
   it('links a planet’s result in a new tab', () => {
     const url = 'http://localhost:8787/#/tasks/a/docs/task-a.md'
     setGalaxy([{ name: 'orca-rpi-extension', tasks: [task('a', { workflow: 'egm', result: { kind: 'doc', url } })] }])

@@ -1,5 +1,5 @@
 // The website's side of the API: same origin as the page, no key. Everything lands in state actions.
-import type { Comment, GalaxyEvent, Project, Review } from '@protocol'
+import type { Comment, GalaxyEvent, Project, Review, StartView } from '@protocol'
 import {
   applyEvent,
   connection,
@@ -13,7 +13,7 @@ import {
   setReaderText,
 } from './state'
 
-const EVENT_TYPES: GalaxyEvent['type'][] = ['task.updated', 'task.closed', 'comments.changed']
+const EVENT_TYPES: GalaxyEvent['type'][] = ['task.updated', 'task.closed', 'comments.changed', 'start.changed']
 
 /** The raw Markdown of a document. */
 export function docUrl(taskId: string, name: string): string {
@@ -120,6 +120,18 @@ export async function sendReview(taskId: string, doc: string): Promise<Review> {
   const review = (await response.json()) as Review
   await reloadComments(taskId, doc).catch(() => undefined)
   return review
+}
+
+/** Start <phase>: asks RPI Runner to start the task's next phase; it answers within ~10 s, and the
+ *  answer arrives as a `start.changed` event. */
+export async function startPhase(taskId: string, phase: string): Promise<StartView> {
+  const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/starts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phase }),
+  })
+  if (!response.ok) throw await failure(response, 'Could not ask RPI Runner to start it')
+  return (await response.json()) as StartView
 }
 
 /** What the open reader reloads for an event: comments of its document, or, once the task

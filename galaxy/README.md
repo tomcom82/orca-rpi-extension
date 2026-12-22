@@ -52,7 +52,10 @@ npm run demo-review -- <taskId> [doc] [--url http://localhost:8787]
 ```
 
 It comments on the document's title and first paragraph and sends the review, as the website
-does. Without `doc` it takes the task's newest numbered document.
+does.
+
+A planet's side panel also has **Start <next phase>**: RPI Runner in that worktree starts the phase
+within about 10 s, as its own Start button would, or the panel says why it did not. Without `doc` it takes the task's newest numbered document.
 
 Other key commands: `npm run keys -- list` and `npm run keys -- revoke <name|keyId>`. A revoked
 key stops working within 15 s.
@@ -84,6 +87,9 @@ rpi-artifacts/
 │       ├── <time>-review-<id>.json     Send review
 │       ├── <time>-edit-<id>.json       new text for a comment not yet sent
 │       └── <commentId>.delivered | .resolved | .deleted
+│   └── starts/
+│       ├── <time>-<id>.json            Start <phase> pressed on the website
+│       └── <id>.started | .refused     RPI Runner's answer (refused carries the reason)
 └── keys/<keyId>.json                   name and SHA-256 of the key; revoked → keys/<keyId>.revoked
 ```
 

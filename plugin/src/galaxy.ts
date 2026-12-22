@@ -8,11 +8,23 @@
 // A task's result link comes from the worktree too: once its PR phase has started, `gh pr view` is
 // asked every two minutes until it names the pull request; an EGM task links its design doc on the
 // galaxy. Only one review per worktree is with an agent at a time; the next waits for its done.
+// Start <phase> on the website comes the same way: each inbox poll reads the waiting Start requests,
+// and the worker's `startPhase` starts the phase exactly as the panel's Start button would, or says
+// why not; the answer goes back to the server.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DOC_NAME_PATTERN, GALAXY_PROTOCOL, PROTOCOL_HEADER, TASK_ID_PATTERN, type Review, type TaskState } from './galaxy-protocol'
+import {
+  DOC_NAME_PATTERN,
+  GALAXY_PROTOCOL,
+  PHASE_ID_PATTERN,
+  PROTOCOL_HEADER,
+  TASK_ID_PATTERN,
+  type Review,
+  type StartRequest,
+  type TaskState
+} from './galaxy-protocol'
 import type { GalaxyLogEntry, GalaxyStatus } from './protocol'
 import { cli, clock, configKey, documents, exists, launchAgent, taskDirs, taskRoots, withOutlineDone, type Workspace } from './tasks'
 import { classify, designPath, findWorkflow, phaseById, progress, readyPhase, WORKFLOWS, type Progress, type Workflow } from './workflows'
@@ -91,6 +103,17 @@ class Fatal extends Error {}
 /** The sync was stopped or reconfigured while a job ran. */
 class Stopped extends Error {}
 
+/** What the sync needs from the worker. */
+export type GalaxyHooks = {
+  /** Starts `phase` of `taskDir` in `ws` as the panel's Start button would, answering its title;
+   *  throws with the reason when that is not the phase RPI Runner would start there now. */
+  startPhase(ws: Workspace, taskDir: string, phase: string): Promise<string>
+}
+
+/** A Start request handled, its answer not yet accepted by the server. */
+type StartAnswer = { state: 'started' | 'refused'; reason: string | null }
+const START_PREFIX = 'galaxy:start:'
+
 export type GalaxySync = {
   stop(): void
   onAgentDone(workspaceId: string, at: number): Promise<void>
@@ -116,7 +139,7 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const trimSlash = (url: string) => url.trim().replace(/\/+$/, '')
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
+export function startGalaxySync(orca: OrcaWorkerApi, hooks?: GalaxyHooks): GalaxySync {
   /** Set while syncing; a new object on each start, so jobs of an old one stop. */
   let conf: Conf | null = null
   let stopTimer: (() => void) | null = null
@@ -693,8 +716,52 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
     }
   }
 
+  /** Starts what the website asked for: each waiting Start request of this machine's open tasks.
+   *  The answer is kept until the server takes it, so a launch is never repeated for one request. */
+  async function pollStarts(c: Conf): Promise<void> {
+    if (!hooks) return
+    const res = await call(c, 'GET', '/starts')
+    // 404: a server from before Start requests.
+    if (res.status === 404) return
+    if (!res.ok) throw new Error(`Could not read the start requests: ${await reason(res)}`)
+    const starts = (await res.json()) as StartRequest[]
+    if (!starts.length) return
+    const byId = new Map((await records()).map(({ record }) => [record.id, record]))
+    const [{ workspaces }, projects] = await Promise.all([listWorkspaces(), listProjects()])
+    for (const start of starts) {
+      const record = byId.get(start.taskId)
+      if (!record || record.refused) continue
+      if (!TASK_ID_PATTERN.test(start.id)) continue
+      const key = `${START_PREFIX}${start.id}`
+      let answer = (await orca.storage.get(key)) as StartAnswer | null
+      if (!answer) {
+        const ws = workspaces.find((w) => w.path === record.path)
+        if (!ws || !syncable(ws, projects)) continue
+        if (!PHASE_ID_PATTERN.test(start.phase)) {
+          answer = { state: 'refused', reason: 'not a phase name' }
+        } else {
+          try {
+            const title = await hooks.startPhase(ws, record.taskDir, start.phase)
+            answer = { state: 'started', reason: null }
+            note('info', `started ${title} in ${ws.path}, as asked on the galaxy`)
+          } catch (error) {
+            answer = { state: 'refused', reason: (error as Error).message }
+            note('info', `start of ${start.phase} in ${ws.path} refused: ${answer.reason}`)
+          }
+        }
+        await orca.storage.set(key, answer)
+      }
+      const body = JSON.stringify(answer.reason ? { reason: answer.reason } : {})
+      const sent = await call(c, 'POST', `${taskPath(start.taskId)}/starts/${encodeURIComponent(start.id)}/${answer.state}`, body, 'application/json')
+      // 403/404/409: the server will never take it (task closed, gone, another owner's).
+      if (sent.ok || sent.status === 403 || sent.status === 404 || sent.status === 409) await orca.storage.delete(key)
+      else throw new Error(`Could not answer the start of ${start.phase}: ${await reason(sent)}`)
+    }
+  }
+
   /** Asks the inbox for sent reviews and delivers those of this machine's open tasks. */
   async function pollInbox(c: Conf): Promise<void> {
+    await pollStarts(c)
     const res = await call(c, 'GET', '/inbox')
     if (!res.ok) throw new Error(`Could not read the review inbox: ${await reason(res)}`)
     const reviews = (await res.json()) as Review[]

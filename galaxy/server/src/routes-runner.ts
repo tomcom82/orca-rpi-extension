@@ -1,11 +1,12 @@
-// What RPI Runner calls, with its API key: task state, documents, close, and the review inbox.
+// What RPI Runner calls, with its API key: task state, documents, close, the review inbox, and the
+// website's Start requests with RPI Runner's answers.
 // A key writes only its owner's open tasks; a closed task takes no more writes; nothing is deleted.
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { DOC_NAME_PATTERN, RESULT_URL_PATTERN, TASK_ID_PATTERN, type TaskState, type TaskView } from '@protocol'
 import type { Deps } from './app'
 import { runnerAuth, type RunnerEnv } from './auth'
-import { COMMENT_ID_PATTERN, docKey, markerKey, taskKey, type Marker } from './galaxy-index'
+import { COMMENT_ID_PATTERN, docKey, markerKey, startAnswerKey, taskKey, type Marker, type StartAnswer } from './galaxy-index'
 
 /** Largest document or task body accepted. */
 export const MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -43,7 +44,7 @@ export function runnerRoutes({ store, index, events, now }: Deps): Hono<RunnerEn
     }
     await store.put(taskKey(taskId), JSON.stringify(next, null, 2), 'application/json')
     index.apply({ kind: 'task', task: next })
-    events.publish({ type: 'task.updated', task: next })
+    events.publish({ type: 'task.updated', task: index.served(next) })
     return c.json(next, task ? 200 : 201)
   })
 
@@ -105,6 +106,30 @@ export function runnerRoutes({ store, index, events, now }: Deps): Hono<RunnerEn
     })
   mark('delivered')
   mark('resolved')
+
+  /** Start requests of the key owner's open tasks that RPI Runner has not answered yet. */
+  r.get('/starts', auth, (c) => c.json(index.waitingStarts(c.get('owner'))))
+
+  /** RPI Runner's answer to a Start request: `<sid>.started`, or `<sid>.refused` with the reason.
+   *  The first answer stands; a second changes nothing. */
+  const answer = (state: StartAnswer['state']) =>
+    r.post(`/tasks/:taskId/starts/:startId/${state}`, auth, limit, async (c) => {
+      const { taskId, startId } = c.req.param()
+      const task = writable(c, taskId)
+      if (task instanceof Response) return task
+      if (!task) return c.json({ error: 'unknown task' }, 404)
+      if (!COMMENT_ID_PATTERN.test(startId) || !index.start(taskId, startId)) return c.json({ error: 'unknown start request' }, 404)
+      const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown }
+      const reason = state === 'refused' && typeof body.reason === 'string' ? body.reason.slice(0, 500) : null
+      const at = JSON.stringify({ [`${state}At`]: now().toISOString(), ...(reason ? { reason } : {}) })
+      if (await store.putIfAbsent(startAnswerKey(taskId, startId, state), at, 'application/json')) {
+        index.apply({ kind: 'startAnswer', taskId, startId, answer: { state, reason } })
+        events.publish({ type: 'start.changed', taskId, start: index.latestStart(taskId) })
+      }
+      return c.json(index.start(taskId, startId), 200)
+    })
+  answer('started')
+  answer('refused')
 
   return r
 }
