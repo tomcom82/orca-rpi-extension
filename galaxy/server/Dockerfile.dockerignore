@@ -11,5 +11,6 @@
 !galaxy/web/vite.config.ts
 !galaxy/web/tsconfig.json
 !galaxy/web/src
+!galaxy/web/public
 !plugin/src/galaxy-protocol.ts
 !plugin/src/workflows.ts

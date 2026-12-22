@@ -2,10 +2,13 @@
 // the star systems kept in step with state through @preact/signals effect(). Endings follow state
 // too: a task in `closing` spirals into its star, a project in `dying` goes supernova. Clicks and
 // finished endings call state actions; the scene never changes state any other way. Pinch and
-// wheel zoom the camera rig (zoom.ts) without touching state.
+// wheel zoom the camera rig (zoom.ts) without touching state. Flyby (flyby.ts) takes the camera
+// past every star in first person; when it lands, or is stopped, the camera glides back into the
+// normal view.
 import { effect } from '@preact/signals'
 import {
   MathUtils,
+  Matrix4,
   type Object3D,
   PerspectiveCamera,
   Plane,
@@ -22,6 +25,9 @@ import {
   dying,
   endClosing,
   endDying,
+  flyby,
+  flybyStatus,
+  openGalaxy,
   openPlanet,
   openSystem,
   projects,
@@ -31,6 +37,8 @@ import {
   view,
   type ProjectView,
 } from '../state'
+import { Carrier } from './carrier'
+import { currentStar, ellipseRoute, flightProgress, INTRO_SECONDS, introAt, type FlybyRoute } from './flyby'
 import { buildGalaxy, type Galaxy } from './galaxy'
 import { ORBITS, type Pick3D } from './planet'
 import { StarSystem, SUN_RADIUS } from './sun'
@@ -48,6 +56,9 @@ type GestureEvent = UIEvent & { scale: number; clientX: number; clientY: number 
 const GALAXY_EYE = new Vector3(0, 1000, 580)
 /** The camera relative to a sun when looking at its system. */
 const SYSTEM_EYE = new Vector3(0, 150, 100)
+/** How long the camera takes to glide from the end of a flight into the normal view. */
+const HANDOFF_SECONDS = 1.8
+
 /** The side panel covers the right; centre the view in what is left (as the mockup does). */
 const SIDE_PANEL_SHIFT = 170
 const NARROW = 820
@@ -85,6 +96,23 @@ export class GalaxyScene {
   private frameId = 0
   private width = 1
   private height = 1
+  /** The flight in progress, its stars in order and when it took off. */
+  private fly: {
+    /** The stars in visiting order. */
+    names: string[]
+    /** Take-off, and when the intro hands over to the flight. */
+    t0: number
+    flightT0: number
+    carrier: Carrier
+    /** The orbit, in the disc's frame. */
+    route: FlybyRoute
+    /** The shuttle is out of the bay and flying the orbit. */
+    out: boolean
+  } | null = null
+  /** After a flight: the camera pose it left, blended into the normal view over HANDOFF_SECONDS. */
+  private handoff: { pos: Vector3; look: Vector3; t0: number } | null = null
+  /** Where the camera looked last frame. */
+  private readonly look = new Vector3()
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -105,9 +133,11 @@ export class GalaxyScene {
     this.resize()
     const onResize = () => this.resize()
     const onMove = (e: PointerEvent) => {
-      this.canvas.style.cursor = this.pick(e) ? 'pointer' : 'default'
+      this.canvas.style.cursor = !this.fly && this.pick(e) ? 'pointer' : 'default'
     }
     const onClick = (e: MouseEvent) => {
+      // A flight is watched, not steered.
+      if (this.fly) return
       const hit = this.pick(e)
       if (!hit) return
       // A star in the galaxy only flies in; flares are for the sun of the system in view.
@@ -125,6 +155,8 @@ export class GalaxyScene {
       ...this.listenForZoom(),
       // Bodies follow state; the effect reads `projects`, `closing` and `dying`.
       effect(() => this.syncSystems(projects.value, closing.value, dying.value)),
+      // The header button: take off, or stop and glide back.
+      effect(() => (flyby.value ? this.takeOff() : this.land(false))),
     )
     const loop = (ms: number) => {
       this.frame(ms / 1000)
@@ -180,6 +212,7 @@ export class GalaxyScene {
       on('pointerup', (e) => this.touches.delete(e.pointerId)),
       on('pointercancel', (e) => this.touches.delete(e.pointerId)),
       on('dblclick', () => {
+        if (this.fly) return
         if (view.peek().mode === 'galaxy') this.galaxyRig = restRig()
         else this.systemRig = restRig()
       }),
@@ -190,7 +223,7 @@ export class GalaxyScene {
    *  about the sun inside a system. The reader leaves the scene alone. */
   private zoomAt(factor: number, clientX: number, clientY: number): void {
     const v = view.peek()
-    if (v.mode === 'reader' || !Number.isFinite(factor) || factor <= 0) return
+    if (this.fly || v.mode === 'reader' || !Number.isFinite(factor) || factor <= 0) return
     if (v.mode !== 'galaxy') {
       this.systemRig = zoomAbout(this.systemRig, factor, null, SYSTEM_ZOOM)
       return
@@ -200,6 +233,122 @@ export class GalaxyScene {
     this.raycaster.setFromCamera(this.pointer, this.camera)
     const point = this.raycaster.ray.intersectPlane(DISC_PLANE, new Vector3())
     this.galaxyRig = zoomAbout(this.galaxyRig, factor, point, GALAXY_ZOOM)
+  }
+
+  /** Takes off: lays the orbit around every star, then places the carrier in the disc so its
+   *  launch leaves the bay exactly at the orbit's start, along it. The intro starts inside it. */
+  private takeOff(): void {
+    if (this.fly) return
+    const all = projects.peek().filter((p) => this.systems.has(p.name)).map((p) => p.name)
+    const route = ellipseRoute(all.map((name) => this.systems.get(name)!.localPosition.clone()))
+    if (!route) {
+      queueMicrotask(() => (flyby.value = false))
+      return
+    }
+    const carrier = new Carrier()
+    // The bay's frame in the disc: out through the doors (-z) is the orbit's heading, up is up.
+    const z = route.heading.clone().negate()
+    const y = new Vector3(0, 1, 0)
+    const x = new Vector3().crossVectors(y, z).normalize()
+    carrier.group.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(x, y, z))
+    // Where the launch ends, in the bay's frame, lands on the orbit's start.
+    const exit = introAt(INTRO_SECONDS).camera.applyQuaternion(carrier.group.quaternion)
+    carrier.group.position.copy(route.start).sub(exit)
+    this.galaxy.disc.add(carrier.group)
+    this.galaxy.disc.updateMatrixWorld(true)
+    this.fly = { names: route.order.map((i) => all[i]!), t0: this.last, flightT0: this.last + INTRO_SECONDS, carrier, route, out: false }
+    this.handoff = null
+    // The overlay shows the galaxy list behind the flight; the zoom starts from the whole galaxy.
+    openGalaxy()
+    this.zoom = 0
+    this.focus = null
+    this.galaxyRig = restRig()
+    // The cockpit view is centred: the side panel steps aside while flying.
+    this.applyViewOffset(0)
+  }
+
+  /** Ends the flight. `landed`: it reached the last star, whose system then opens; else it was
+   *  stopped and the camera glides back to the galaxy. */
+  private land(landed: boolean): void {
+    const fly = this.fly
+    if (!fly) return
+    this.fly = null
+    fly.carrier.dispose()
+    this.camera.fov = 50
+    this.applyViewOffset()
+    this.handoff = { pos: this.camera.position.clone(), look: this.look.clone(), t0: this.last }
+    flybyStatus.value = null
+    if (landed) {
+      const last = fly.names[fly.names.length - 1]!
+      // Already in the system: the camera glides the last bit instead of flying in from afar.
+      this.focus = last
+      this.zoom = 1
+      flyby.value = false
+      openSystem(last)
+    }
+  }
+
+  /** Tells the HUD what is happening, when that changed. */
+  private status(next: NonNullable<typeof flybyStatus.value>): void {
+    const now = flybyStatus.peek()
+    if (!now || now.stage !== next.stage || now.index !== next.index || now.countdown !== next.countdown) flybyStatus.value = next
+  }
+
+  /** One frame of the intro or the flight. The intro plays in the carrier; then the route is laid
+   *  from where the launch left the shuttle, and flown at SPEED, looking ahead and turning
+   *  smoothly towards the star coming up. */
+  private flyFrame(t: number, dt: number): void {
+    const fly = this.fly!
+    const disc = this.galaxy.disc
+    const s = t - fly.t0
+    const first = { name: fly.names[0]!, index: 0, total: fly.names.length }
+    if (s < INTRO_SECONDS) {
+      const moment = introAt(s)
+      fly.carrier.update(moment, t)
+      this.camera.position.copy(fly.carrier.toWorld(moment.camera))
+      this.look.copy(fly.carrier.toWorld(moment.look))
+      this.camera.lookAt(this.look)
+      this.setFov(moment.fov)
+      this.status({ ...first, stage: moment.stage, countdown: moment.countdown })
+      return
+    }
+    if (!fly.out) {
+      // Out of the bay at SPEED, on the orbit: we are the shuttle now, the cockpit frame stands in for it.
+      fly.out = true
+      fly.carrier.shuttle.visible = false
+    }
+    const route = fly.route
+    const flown = t - fly.flightT0
+    const u = flightProgress(flown, route.duration)
+    const index = currentStar(u, route.passes)
+    const name = fly.names[index]!
+    this.status({ name, index, total: fly.names.length, stage: 'flying', countdown: null })
+    const position = disc.localToWorld(route.curve.getPointAt(u))
+    const ahead = disc.localToWorld(route.curve.getPointAt(Math.min(1, u + 0.025)))
+    const star = this.systems.get(name)?.worldPosition() ?? ahead
+    // Look along the orbit, leaning a little towards the star coming up, and at the last one at the end.
+    const lastPass = route.passes[route.passes.length - 1]!
+    const lean = 0.3 + 0.7 * MathUtils.smootherstep(u, lastPass - 0.1, lastPass)
+    const want = ahead.lerp(star, lean)
+    // Eased, so passing a star turns the view towards the next one instead of snapping.
+    this.look.lerp(want, 1 - Math.exp(-dt * 2.5))
+    this.camera.position.copy(position)
+    this.camera.lookAt(this.look)
+    // The launch's wide view narrows back to normal.
+    this.setFov(50 + 12 * (1 - MathUtils.smootherstep(flown, 0, 1.6)))
+    if (flown >= route.duration) this.land(true)
+  }
+
+  private setFov(fov: number): void {
+    if (Math.abs(this.camera.fov - fov) < 1e-3) return
+    this.camera.fov = fov
+    this.camera.updateProjectionMatrix()
+  }
+
+  /** Shifts the view left of the side panel (or by `shift` pixels). */
+  private applyViewOffset(shift = this.width > NARROW ? SIDE_PANEL_SHIFT : 0): void {
+    this.camera.setViewOffset(this.width, this.height, shift, 0, this.width, this.height)
+    this.camera.updateProjectionMatrix()
   }
 
   stop(): void {
@@ -260,9 +409,7 @@ export class GalaxyScene {
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(this.width, this.height, false)
     this.camera.aspect = this.width / this.height
-    const shift = this.width > NARROW ? SIDE_PANEL_SHIFT : 0
-    this.camera.setViewOffset(this.width, this.height, shift, 0, this.width, this.height)
-    this.camera.updateProjectionMatrix()
+    this.applyViewOffset(this.fly ? 0 : undefined)
     const [disc, sky] = this.galaxy.materials
     disc!.uniforms.uScale!.value = 2200 * dpr
     disc!.uniforms.uMaxSize!.value = 4 * dpr
@@ -277,31 +424,47 @@ export class GalaxyScene {
     this.last = t
     uTime.value = t
     this.form(t)
-    const v = view.peek()
-    if (v.mode !== 'galaxy') this.focus = v.project
-    // When the last task of the system in view closes, the view steps out at once; the camera stays
-    // a moment so the last planet is seen falling in.
-    const held = v.mode === 'galaxy' && !!this.focus && !!this.systems.get(this.focus)?.holding(t)
-    this.zoom += ((v.mode === 'galaxy' && !held ? 0 : 1) - this.zoom) * (1 - Math.exp(-dt * 2.4))
-    if (v.mode === 'galaxy' && this.zoom < 0.001) this.focus = null
-    const e = MathUtils.smootherstep(this.zoom, 0, 1)
-
     this.galaxy.disc.rotation.y = t * 0.02
-    const focused = this.focus ? this.systems.get(this.focus) ?? null : null
-    const centre = focused ? focused.worldPosition() : new Vector3()
-    if (this.focus !== this.systemRigFor) {
-      this.systemRigFor = this.focus
-      this.systemRig = restRig()
+    this.galaxy.disc.updateMatrixWorld()
+    let e = 0
+    let focused: StarSystem | null = null
+    if (this.fly) {
+      this.flyFrame(t, dt)
+    } else {
+      const v = view.peek()
+      if (v.mode !== 'galaxy') this.focus = v.project
+      // When the last task of the system in view closes, the view steps out at once; the camera
+      // stays a moment so the last planet is seen falling in.
+      const held = v.mode === 'galaxy' && !!this.focus && !!this.systems.get(this.focus)?.holding(t)
+      this.zoom += ((v.mode === 'galaxy' && !held ? 0 : 1) - this.zoom) * (1 - Math.exp(-dt * 2.4))
+      if (v.mode === 'galaxy' && this.zoom < 0.001) this.focus = null
+      e = MathUtils.smootherstep(this.zoom, 0, 1)
+
+      focused = this.focus ? this.systems.get(this.focus) ?? null : null
+      const centre = focused ? focused.worldPosition() : new Vector3()
+      if (this.focus !== this.systemRigFor) {
+        this.systemRigFor = this.focus
+        this.systemRig = restRig()
+      }
+      const galaxyEye = this.galaxyRig.target.clone().addScaledVector(GALAXY_EYE, this.galaxyRig.scale)
+      const systemEye = centre.clone().addScaledVector(SYSTEM_EYE, this.systemRig.scale)
+      const position = new Vector3().lerpVectors(galaxyEye, systemEye, e)
+      const look = new Vector3().lerpVectors(this.galaxyRig.target, centre, e)
+      // Just after a flight: from where it left the camera into this view.
+      if (this.handoff) {
+        const k = MathUtils.smootherstep((t - this.handoff.t0) / HANDOFF_SECONDS, 0, 1)
+        position.lerpVectors(this.handoff.pos, position, k)
+        look.lerpVectors(this.handoff.look, look, k)
+        if (k >= 1) this.handoff = null
+      }
+      this.camera.position.copy(position)
+      this.look.copy(look)
+      this.camera.lookAt(look)
     }
-    const galaxyEye = this.galaxyRig.target.clone().addScaledVector(GALAXY_EYE, this.galaxyRig.scale)
-    const systemEye = centre.clone().addScaledVector(SYSTEM_EYE, this.systemRig.scale)
-    this.camera.position.lerpVectors(galaxyEye, systemEye, e)
-    this.camera.lookAt(new Vector3().lerpVectors(this.galaxyRig.target, centre, e))
     const dim = 1 - 0.6 * e
     this.galaxy.materials[0]!.uniforms.uOpacity!.value = dim
     for (const material of this.galaxy.blobs) material.uniforms.uOpacity!.value = dim
 
-    this.galaxy.disc.updateMatrixWorld()
     for (const [name, system] of [...this.systems]) {
       for (const id of system.update(t, system === focused ? e : 0, this.camera.position)) endClosing(id)
       if (system.readyToExplode(t)) {
@@ -316,7 +479,9 @@ export class GalaxyScene {
       this.supernovae.splice(i, 1)
     }
     this.camera.updateMatrixWorld()
-    this.placeLabels(this.focus ? this.systems.get(this.focus) ?? null : null, e)
+    // Inside the carrier no star labels: they would float on the hangar walls.
+    const inBay = !!this.fly && !this.fly.out
+    this.placeLabels(this.fly ? null : this.focus ? this.systems.get(this.focus) ?? null : null, e, !inBay)
     this.renderer.render(this.scene, this.camera)
   }
 
@@ -346,10 +511,10 @@ export class GalaxyScene {
     return Math.max(0.001, formedAt(uForm.value, Math.hypot(p.x, p.z)))
   }
 
-  private placeLabels(focused: StarSystem | null, e: number): void {
+  private placeLabels(focused: StarSystem | null, e: number, stars = true): void {
     const labels = this.labels
     labels.begin()
-    const starAlpha = 1 - Math.min(1, e * 1.6)
+    const starAlpha = stars ? 1 - Math.min(1, e * 1.6) : 0
     if (starAlpha > 0.01) {
       for (const system of this.systems.values()) {
         if (!this.alive.has(system.name)) continue

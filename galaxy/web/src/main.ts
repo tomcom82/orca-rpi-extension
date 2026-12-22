@@ -4,7 +4,7 @@ import { h, render } from 'preact'
 import { loadGalaxy, openEvents } from './api'
 import { startRouter } from './router'
 import { GalaxyScene } from './scene/scene'
-import { back, view } from './state'
+import { back, flyby, view } from './state'
 import { App } from './ui/App'
 import './style.css'
 
@@ -26,12 +26,19 @@ effect(() => {
   document.body.classList.toggle('flat', mode === 'planet' || mode === 'reader')
   document.body.classList.toggle('reading', mode === 'reader')
 })
+effect(() => {
+  document.body.classList.toggle('flying', flyby.value)
+})
 
 addEventListener('keydown', (e) => {
   // Escape in a comment box cancels the comment, not the view.
   const target = e.target as HTMLElement | null
   if (target?.closest('textarea, input')) return
-  if (e.key === 'Escape') back()
+  // Escape stops a flyby first.
+  if (e.key === 'Escape') {
+    if (flyby.value) flyby.value = false
+    else back()
+  }
 })
 
 // The URL names the view: a reload or a shared link opens the same star, planet or document,

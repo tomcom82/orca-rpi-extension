@@ -52,6 +52,19 @@ header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .04em;
 .crumbs .conn.live { color: var(--done); }
 .crumbs .conn.offline { color: #ff6568; }
 .legend { margin-left: auto; display: flex; gap: 14px; color: var(--muted); font-size: 12px; }
+/* Flyby: the button top right; while flying the panels step aside. */
+.flybtn {
+  flex: none; padding: 5px 12px; border-radius: 16px; border: 1px solid var(--line); background: #ffffff10;
+  color: var(--fg); font: inherit; font-size: 12px; cursor: pointer;
+}
+.flybtn:hover:not(:disabled) { background: #ffffff1c; }
+.flybtn:disabled { opacity: .4; cursor: default; }
+.flybtn.on { background: #60a5fa; border-color: #60a5fa; color: #04111f; font-weight: 600; }
+body.flying aside, body.flying #flat, body.flying .legend { opacity: 0; pointer-events: none; transition: opacity .6s; }
+body.flying .flybtn { margin-left: auto; }
+/* The fade in from black on take-off, inside the carrier's hangar. */
+#flyfade { position: fixed; inset: 0; z-index: 1; background: #000; pointer-events: none; animation: fly-fade 1.1s ease-out forwards; }
+@keyframes fly-fade { from { opacity: 1; } to { opacity: 0; } }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
 .hint { color: var(--muted); font-size: 12px; }
 

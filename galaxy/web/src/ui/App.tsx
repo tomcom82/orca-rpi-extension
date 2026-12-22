@@ -1,7 +1,7 @@
 // The HTML overlay on the canvas: header with crumbs and legend, the side panel, in the planet
 // view the phase pie, the reader and the toasts. It renders from the same signals the scene follows.
 import { COLORS } from '../palette'
-import { connection, openGalaxy, openPlanet, openSystem, taskName, tasks, view } from '../state'
+import { connection, flyby, flybyStatus, openGalaxy, openPlanet, openSystem, projects, taskName, tasks, view } from '../state'
 import { PhasePie } from './PhasePie'
 import { Reader } from './Reader'
 import { SidePanel } from './SidePanel'
@@ -16,7 +16,9 @@ export function App() {
         <h1>RPI GALAXY</h1>
         <Crumbs />
         <Legend />
+        <FlybyButton />
       </header>
+      <FlybyHud />
       <div id="flat" class={task ? 'shown' : undefined}>
         {task && <PhasePie task={task} />}
       </div>
@@ -26,6 +28,37 @@ export function App() {
     </>
   )
 }
+
+/** Top right: fly past every star in first person, or stop and glide back. */
+function FlybyButton() {
+  const on = flyby.value
+  const none = projects.value.length === 0
+  return (
+    <button
+      type="button"
+      class={on ? 'flybtn on' : 'flybtn'}
+      aria-pressed={on}
+      disabled={!on && none}
+      title={on ? 'Stop the flyby (Esc)' : none ? 'No stars to fly past yet' : 'Fly past every star, ending at the last one'}
+      onClick={() => (flyby.value = !on)}
+    >
+      {on ? '■ Stop flyby' : '✈ Flyby'}
+    </button>
+  )
+}
+
+/** While flying: the fade in from black on take-off; nothing else covers the view. */
+function FlybyHud() {
+  const status = flybyStatus.value
+  if (!status) return null
+  return (
+    <>
+      {/* Keyed so it plays once, on take-off. */}
+      <div id="flyfade" key="fade" />
+    </>
+  )
+}
+
 
 const CONNECTION_TEXT = { connecting: 'connecting…', live: 'live', offline: 'offline, retrying' } as const
 

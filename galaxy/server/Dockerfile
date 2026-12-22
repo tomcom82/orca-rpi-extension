@@ -11,6 +11,7 @@ RUN npm ci --workspace web --include-workspace-root=false
 COPY galaxy/tsconfig.base.json ./
 COPY galaxy/web/index.html galaxy/web/vite.config.ts galaxy/web/tsconfig.json web/
 COPY galaxy/web/src web/src
+COPY galaxy/web/public web/public
 COPY plugin/src/galaxy-protocol.ts plugin/src/workflows.ts /repo/plugin/src/
 RUN npm run build -w web
 
