@@ -5,8 +5,9 @@
 // finishes with the document changed. Off by default: while "Sync to galaxy server" is off, or the
 // URL or API key is missing, nothing here fetches or sets a timer. All server work runs on one
 // serial queue, so two triggers never send the same task twice or launch the same review twice.
-// A task's result link comes from the worktree too: once its PR phase has started, `gh pr view` is
-// asked every two minutes until it names the pull request; an EGM task links its design doc on the
+// A task's result link comes from the worktree too: once its PR phase has started, it is asked every
+// two minutes until known: first the PR Orca linked to the worktree (`orca worktree list`), which
+// needs no `gh` login, then `gh pr view`; an EGM task links its design doc on the
 // galaxy. Only one review per worktree is with an agent at a time; the next waits for its done.
 // Start <phase> on the website comes the same way: each inbox poll reads the waiting Start requests,
 // and the worker's `startPhase` starts the phase exactly as the panel's Start button would, or says
@@ -26,7 +27,7 @@ import {
   type TaskState
 } from './galaxy-protocol'
 import type { GalaxyLogEntry, GalaxyStatus } from './protocol'
-import { cli, clock, configKey, documents, exists, launchAgent, taskDirs, taskRoots, withOutlineDone, type Workspace } from './tasks'
+import { cli, clock, configKey, documents, exists, launchAgent, orcaPath, taskDirs, taskRoots, withOutlineDone, type Workspace } from './tasks'
 import { classify, designPath, findWorkflow, phaseById, progress, readyPhase, WORKFLOWS, type Progress, type Workflow } from './workflows'
 
 /** The network; tests replace it, as worker.test.ts replaces `cli` and `clock`. */
@@ -133,6 +134,14 @@ let current: GalaxySync | null = null
 /** Waits for the running sync's queue; tests use it after events and requests. */
 export function idle(): Promise<void> {
   return current?.idle() ?? Promise.resolve()
+}
+
+/** The URL of PR `number` on the GitHub repository of Orca project `projectId` (`github:owner/repo`);
+ *  null for any other host, or when there is no linked PR. */
+export function linkedPrUrl(projectId: unknown, number: unknown): string | null {
+  if (typeof number !== 'number' || !Number.isInteger(number) || number < 1) return null
+  const repo = typeof projectId === 'string' ? /^github:([A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)$/.exec(projectId)?.[1] : undefined
+  return repo ? `https://github.com/${repo}/pull/${number}` : null
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -336,8 +345,29 @@ export function startGalaxySync(orca: OrcaWorkerApi, hooks?: GalaxyHooks): Galax
     }
   }
 
-  /** The worktree's pull request as `gh pr view` names it; null without `gh`, a login or a PR. */
+  /** The worktree's pull request: the one Orca linked to it, else the one `gh pr view` names; null
+   *  when neither knows one. */
   async function pullRequest(ws: ListedWorkspace): Promise<string | null> {
+    return (await linkedPullRequest(ws)) ?? (await ghPullRequest(ws))
+  }
+
+  /** The PR Orca linked to the worktree, on its project's GitHub repository. The plugin API's
+   *  `workspace.list` has no `linkedPR`, so it comes from the `orca` CLI, as launches do. */
+  async function linkedPullRequest(ws: ListedWorkspace): Promise<string | null> {
+    try {
+      const out = JSON.parse(await cli.run(await orcaPath(orca), ['worktree', 'list', '--json'], undefined, GH_TIMEOUT_MS)) as {
+        result?: { worktrees?: { path?: unknown; projectId?: unknown; linkedPR?: unknown }[] }
+      }
+      const tree = out.result?.worktrees?.find((w) => typeof w.path === 'string' && norm(w.path) === norm(ws.path))
+      return linkedPrUrl(tree?.projectId, tree?.linkedPR)
+    } catch {
+      // No CLI, or an answer it could not parse: `gh` may still know.
+      return null
+    }
+  }
+
+  /** The worktree's pull request as `gh pr view` names it; null without `gh`, a login or a PR. */
+  async function ghPullRequest(ws: ListedWorkspace): Promise<string | null> {
     try {
       const url = (JSON.parse(await cli.run('gh', ['pr', 'view', '--json', 'url'], ws.path, GH_TIMEOUT_MS)) as { url?: unknown }).url
       return typeof url === 'string' && /^https?:\/\//.test(url) ? url : null

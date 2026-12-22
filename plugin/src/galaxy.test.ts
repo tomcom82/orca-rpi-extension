@@ -42,6 +42,9 @@ let agentsFail = false
 let launches: string[][] = []
 /** What `gh` answers, and where each call ran; it fails like a missing `gh` unless set. */
 let gh: (() => string) | null = null
+/** What `orca worktree list --json` answers: the PR Orca linked to each worktree. */
+let orcaTrees: { path: string; projectId: string; linkedPR: number | null }[] = []
+let orcaListCalls = 0
 let ghCalls: { args: string[]; cwd: string | undefined }[] = []
 
 function reply(status: number, body?: unknown): Response {
@@ -113,6 +116,8 @@ beforeEach(async () => {
   launches = []
   gh = null
   ghCalls = []
+  orcaTrees = []
+  orcaListCalls = 0
   main.clock.now = () => Date.now()
   main.clock.every = (ms, fn) => {
     timers++
@@ -124,6 +129,10 @@ beforeEach(async () => {
       ghCalls.push({ args, cwd })
       if (!gh) throw Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })
       return gh()
+    }
+    if (args[0] === 'worktree' && args[1] === 'list') {
+      orcaListCalls++
+      return JSON.stringify({ id: 'x', ok: true, result: { worktrees: orcaTrees } })
     }
     launches.push(args)
     return JSON.stringify({ ok: true })
@@ -584,6 +593,40 @@ test('a failing gh leaves the result empty and is asked again only after PR_RETR
   assert.equal(ghCalls.length, 3)
   assert.deepEqual(lastState().result, { kind: 'pr', url: PR_URL })
   await worker.deactivate()
+})
+
+test('the PR Orca linked to the worktree is the result, without asking gh', async () => {
+  orcaTrees = [
+    { path: checkout, projectId: 'github:acme/shop', linkedPR: null },
+    { path: `${worktree}/`, projectId: 'github:acme/shop', linkedPR: 285 }
+  ]
+  gh = () => JSON.stringify({ url: 'https://github.com/acme/shop/pull/1' })
+  const worker = await start(await prStarted())
+  assert.deepEqual(lastState().result, { kind: 'pr', url: 'https://github.com/acme/shop/pull/285' })
+  assert.deepEqual(ghCalls, [])
+  // Known now: neither is asked again.
+  await round()
+  assert.equal(orcaListCalls, 1)
+  await worker.deactivate()
+})
+
+test('no PR linked in Orca: gh is asked instead', async () => {
+  orcaTrees = [{ path: worktree, projectId: 'github:acme/shop', linkedPR: null }]
+  gh = () => JSON.stringify({ url: PR_URL })
+  const worker = await start(await prStarted())
+  assert.equal(orcaListCalls, 1)
+  assert.equal(ghCalls.length, 1)
+  assert.deepEqual(lastState().result, { kind: 'pr', url: PR_URL })
+  await worker.deactivate()
+})
+
+test('linkedPrUrl builds GitHub links only', () => {
+  assert.equal(galaxy.linkedPrUrl('github:ritense/ritense-net', 285), 'https://github.com/ritense/ritense-net/pull/285')
+  assert.equal(galaxy.linkedPrUrl('gitlab:acme/shop', 3), null)
+  assert.equal(galaxy.linkedPrUrl('github:acme/shop', null), null)
+  assert.equal(galaxy.linkedPrUrl('github:acme/shop', 0), null)
+  assert.equal(galaxy.linkedPrUrl('github:../x', 3), null)
+  assert.equal(galaxy.linkedPrUrl(undefined, 3), null)
 })
 
 /** An EGM task whose design doc is written. */

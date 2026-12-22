@@ -94,8 +94,9 @@ default; while it is off, RPI Runner sends nothing and works as described above.
   task's project, worktree, branch, workflow, furthest phase, whether it is ready for review,
   whether an agent in the worktree is working (sent as soon as one starts or stops), and its result. Only changed documents are sent. A task is ready when its phase needs your sign-off
   and its agent reported done (or the document went 30 s unchanged). Once the PR phase has started,
-  the result is the pull request `gh pr view` finds in the worktree (needs `gh` logged in; asked
-  every two minutes until it names one); before
+  the result is the pull request Orca linked to the worktree (no `gh` login needed), else the
+  one `gh pr view` finds there (needs `gh` logged in with access to the repository); asked every
+  two minutes until one is known; before
   that, an EGM task whose implement phase has started links its design doc on the galaxy. Removing a worktree closes its task on the server.
 - **Reviews come back** as an iterate chat: every 10 s RPI Runner asks the server for sent reviews
   of its tasks. It writes the comments to `<task dir>/reviews/<doc>-<id>.md`, waits until no agent
