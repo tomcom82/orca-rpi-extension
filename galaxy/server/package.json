@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/main.ts",
-    "start": "tsx src/main.ts",
-    "keys": "tsx src/keys-cli.ts",
+    "dev": "tsx watch --env-file-if-exists=../.env src/main.ts",
+    "start": "tsx --env-file-if-exists=../.env src/main.ts",
+    "keys": "tsx --env-file-if-exists=../.env src/keys-cli.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

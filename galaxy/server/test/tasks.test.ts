@@ -50,6 +50,14 @@ describe('PUT /api/tasks/:taskId', () => {
     expect((await putTask(app, 'a.b', taskState())).status).toBe(400)
   })
 
+  it('refuses a result link that is not http(s)', async () => {
+    const { app } = await setup()
+    for (const url of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', '']) {
+      expect((await putTask(app, 't1', taskState({ result: { kind: 'pr', url } }))).status).toBe(400)
+    }
+    expect((await putTask(app, 't1', taskState({ result: { kind: 'pr', url: 'https://github.com/a/b/pull/1' } }))).status).toBe(201)
+  })
+
   it('lists open tasks grouped by project in GET /api/galaxy', async () => {
     const { app } = await setup()
     await putTask(app, 't1')

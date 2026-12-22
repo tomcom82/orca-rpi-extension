@@ -13,6 +13,9 @@ export const TASK_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 /** Document names: a top-level Markdown file of the task directory, never a path. */
 export const DOC_NAME_PATTERN = /^[A-Za-z0-9._-]+\.md$/
 
+/** A task's result link: http or https only, as it becomes an `href` on the website. */
+export const RESULT_URL_PATTERN = /^https?:\/\/[^\s]+$/i
+
 /** What RPI Runner sends for a task: `PUT /api/tasks/:taskId`. */
 export type TaskState = {
   /** Orca project name: the star. */

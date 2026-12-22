@@ -66,4 +66,10 @@ describe('PhasePie', () => {
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.textContent).toContain('pull request')
   })
+
+  it('does not link a result that is not http(s)', () => {
+    const el = mount(<PhasePie now={NOW} task={task('a', { phase: 'pr', result: { kind: 'pr', url: 'javascript:alert(1)' } })} />)
+    expect(el.querySelector('a')).toBeNull()
+    expect(el.textContent).toContain('phases written')
+  })
 })

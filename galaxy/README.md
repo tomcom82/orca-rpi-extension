@@ -22,14 +22,19 @@ You need Docker and Node 22.12 or later. From `galaxy/`:
 
 ```sh
 npm install
+cp .env.example .env                        # then set your own S3 key and secret in .env
 docker compose up -d                        # local S3 (:9000, console :9001) and the server (:8787)
 npm run keys -- create --name <your-name>   # prints the API key once; copy it
 ```
 
 The local S3 is [SeaweedFS](https://github.com/seaweedfs/seaweedfs) in its all-in-one `mini` mode,
 because MinIO no longer publishes Docker images. Its admin UI, which can browse the bucket, is at
-<http://localhost:9001> (no login). The S3 credentials are `minioadmin` / `minioadmin`. SeaweedFS
-creates the `rpi-artifacts` bucket on start, and so does the server.
+<http://localhost:9001> (no login). The S3 credentials are the pair in `.env`; there is no default.
+SeaweedFS creates the `rpi-artifacts` bucket on start, and so does the server.
+
+Every port is published on `127.0.0.1` only. The website has no login, and a sent review starts an
+agent chat in your worktree, so do not publish port 8787 to the network without putting a login in
+front of it.
 
 Then in Orca:
 
@@ -63,7 +68,8 @@ npm run build             # web/dist, which the server serves
 ```
 
 The dev website proxies `/api` to the server. The server reads `S3_ENDPOINT`, `S3_BUCKET`,
-`S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and `PORT`; the defaults reach the local S3 above.
+`S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and `PORT`; `npm run dev` and `npm run keys` load them
+from `.env`, and the endpoint default reaches the local S3 above.
 Any S3 works; set `S3_CONDITIONAL_WRITES=false` if yours ignores `If-None-Match`.
 
 ## What S3 holds
@@ -76,7 +82,8 @@ rpi-artifacts/
 │   └── comments/<doc>/
 │       ├── <time>-<commentId>.json     a paragraph comment
 │       ├── <time>-review-<id>.json     Send review
-│       └── <commentId>.delivered | .resolved
+│       ├── <time>-edit-<id>.json       new text for a comment not yet sent
+│       └── <commentId>.delivered | .resolved | .deleted
 └── keys/<keyId>.json                   name and SHA-256 of the key; revoked → keys/<keyId>.revoked
 ```
 

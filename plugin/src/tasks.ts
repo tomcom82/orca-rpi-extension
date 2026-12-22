@@ -18,9 +18,9 @@ export type TaskDir = { dir: string; mtime: number }
 /** Runs the `orca` CLI (or another program, in `cwd` when given) and answers its stdout; tests
  *  replace it. */
 export const cli = {
-  run(file: string, args: string[], cwd?: string): Promise<string> {
+  run(file: string, args: string[], cwd?: string, timeoutMs = 60_000): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile(file, args, { timeout: 60_000, cwd }, (error, stdout, stderr) => {
+      execFile(file, args, { timeout: timeoutMs, cwd }, (error, stdout, stderr) => {
         // The CLI prints its JSON error on stdout and exits non-zero; let the caller read it.
         if (error && !stdout) reject(Object.assign(new Error(stderr.trim() || error.message), { code: error.code }))
         else resolve(stdout)

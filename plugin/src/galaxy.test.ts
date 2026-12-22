@@ -32,6 +32,8 @@ let inbox: Review[] = []
 let marks: { taskId: string; marker: string; ids: string[] }[] = []
 /** What `agents.list` answers for the worktree. */
 let agents: { state: 'working' | 'blocked' | 'waiting' | 'done' }[] = []
+/** `agents.list` fails while set. */
+let agentsFail = false
 /** The args of each `orca` CLI call. */
 let launches: string[][] = []
 /** What `gh` answers, and where each call ran; it fails like a missing `gh` unless set. */
@@ -90,6 +92,7 @@ beforeEach(async () => {
   inbox = []
   marks = []
   agents = []
+  agentsFail = false
   launches = []
   gh = null
   ghCalls = []
@@ -151,7 +154,10 @@ function host(
         truncated: false
       },
       'project.list': { projects: [{ id: 'p1', name: 'shop', kind: 'git', hostId: 'local', path: checkout }], truncated: false },
-      'agents.list': () => ({ agents: agents.map((a) => ({ terminalId: 't1', title: 'claude', agent: 'claude', stateStartedAt: 0, ...a })) })
+      'agents.list': () => {
+        if (agentsFail) throw new Error('agents.list is not available')
+        return { agents: agents.map((a) => ({ terminalId: 't1', title: 'claude', agent: 'claude', stateStartedAt: 0, ...a })) }
+      }
     }
   })
 }
@@ -475,20 +481,30 @@ test('once the PR phase started, gh names the pull request and the task links it
   await worker.deactivate()
 })
 
-test('a failing gh leaves the result empty and is asked again next scan', async () => {
+test('a failing gh leaves the result empty and is asked again only after PR_RETRY_MS', async () => {
+  let now = Date.now()
+  main.clock.now = () => now
   const worker = await start(await prStarted())
   assert.equal(ghCalls.length, 1)
   assert.equal(lastState().result, null)
+
+  // The next scans within two minutes do not ask again.
+  await round()
+  now += galaxy.PR_RETRY_MS - 1
+  await round()
+  assert.equal(ghCalls.length, 1)
 
   // gh present, but no PR for the branch yet.
   gh = () => {
     throw new Error('no pull requests found for branch "feature/x"')
   }
+  now += 1
   await round()
   assert.equal(ghCalls.length, 2)
   assert.equal(lastState().result, null)
 
   gh = () => JSON.stringify({ url: PR_URL })
+  now += galaxy.PR_RETRY_MS
   await round()
   assert.equal(ghCalls.length, 3)
   assert.deepEqual(lastState().result, { kind: 'pr', url: PR_URL })
@@ -655,6 +671,57 @@ test('a working agent in the worktree delays the launch until it is done', async
     marks.map((m) => m.marker),
     ['delivered']
   )
+  await worker.deactivate()
+})
+
+test('two reviews for one worktree: the second waits until the first chat is done', async () => {
+  const { worker, taskId } = await readyWithReview()
+  inbox.push({ id: 'r2', taskId, doc: PRD, createdAt: '2026-12-21T10:02:00.000Z', comments: [comment('c3', 1, 'Shorter title.')] })
+  await poll()
+  // Both written, one launched: a second chat would revise the same document at the same time.
+  await access(join(worktree, `${TASK_DIR}/reviews/04-prd-x-r2.md`))
+  assert.deepEqual(prompts(), [`/rpi iterate the PRD ${TASK_DIR}; apply the review in ${REVIEW_FILE}`])
+  await poll()
+  assert.equal(launches.length, 1)
+
+  // The first chat finishes: only its comments resolve; the next poll launches the second.
+  await doc(PRD, `${PRD_TEXT}\nThe lead reviews.\n`)
+  await worker.emit('agent.status.changed', done(Date.now() + 2000))
+  await galaxy.idle()
+  assert.deepEqual(marks.filter((m) => m.marker === 'resolved'), [{ taskId, marker: 'resolved', ids: ['c1', 'c2'] }])
+  await poll()
+  assert.equal(launches.length, 2)
+  assert.match(prompts()[1], /reviews\/04-prd-x-r2\.md$/)
+  assert.ok(delivered('c3'))
+  await worker.deactivate()
+})
+
+test('when agents.list fails, the review waits instead of launching', async () => {
+  const { worker } = await readyWithReview()
+  agentsFail = true
+  await poll()
+  await access(join(worktree, REVIEW_FILE))
+  assert.equal(launches.length, 0)
+  assert.equal(marks.length, 0)
+
+  agentsFail = false
+  await poll()
+  assert.equal(launches.length, 1)
+  await worker.deactivate()
+})
+
+test('a review whose id or document name is not a plain name is skipped, and nothing is written', async () => {
+  const { worker } = await readyWithReview()
+  const good = inbox[0]
+  inbox = [
+    { ...good, id: '../../../escape' },
+    { ...good, id: 'r9', doc: '../../outside.md' }
+  ]
+  await poll()
+  assert.deepEqual(launches, [])
+  assert.deepEqual(marks, [])
+  await assert.rejects(access(join(worktree, TASK_DIR, 'reviews')))
+  await assert.rejects(access(join(root, 'escape.md')))
   await worker.deactivate()
 })
 

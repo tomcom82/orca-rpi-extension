@@ -53,15 +53,16 @@ export type S3Config = {
   conditionalWrites?: boolean
 }
 
-/** S3 settings from the environment; the defaults reach the docker-compose MinIO from the host. */
+/** S3 settings from the environment; the endpoint default reaches the docker-compose S3 from the
+ *  host. There is no default key: without S3_ACCESS_KEY_ID the AWS SDK's own credential chain runs. */
 export function s3ConfigFromEnv(env: Record<string, string | undefined> = process.env): S3Config {
   return {
     bucket: env.S3_BUCKET || 'rpi-artifacts',
     region: env.S3_REGION || 'us-east-1',
     // Set S3_ENDPOINT to an empty string for AWS.
     endpoint: env.S3_ENDPOINT === undefined ? 'http://localhost:9000' : env.S3_ENDPOINT || undefined,
-    accessKeyId: env.S3_ACCESS_KEY_ID ?? 'minioadmin',
-    secretAccessKey: env.S3_SECRET_ACCESS_KEY ?? 'minioadmin',
+    accessKeyId: env.S3_ACCESS_KEY_ID || undefined,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY || undefined,
     forcePathStyle: env.S3_FORCE_PATH_STYLE !== 'false',
     conditionalWrites: env.S3_CONDITIONAL_WRITES !== 'false',
   }
@@ -95,8 +96,8 @@ function s3Client(cfg: S3Config): S3Client {
   })
 }
 
-export function s3Store(cfg: S3Config): BlobStore {
-  const client = s3Client(cfg)
+/** `client` is for tests; the server passes none. */
+export function s3Store(cfg: S3Config, client: Pick<S3Client, 'send'> = s3Client(cfg)): BlobStore {
   const Bucket = cfg.bucket
 
   async function exists(key: string): Promise<boolean> {
@@ -141,7 +142,7 @@ export function s3Store(cfg: S3Config): BlobStore {
       }
     },
     async *list(prefix) {
-      for await (const page of paginateListObjectsV2({ client }, { Bucket, Prefix: prefix })) {
+      for await (const page of paginateListObjectsV2({ client: client as S3Client }, { Bucket, Prefix: prefix })) {
         for (const object of page.Contents ?? []) if (object.Key) yield object.Key
       }
     },

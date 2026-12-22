@@ -2,7 +2,7 @@
 // A key writes only its owner's open tasks; a closed task takes no more writes; nothing is deleted.
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { DOC_NAME_PATTERN, TASK_ID_PATTERN, type TaskState, type TaskView } from '@protocol'
+import { DOC_NAME_PATTERN, RESULT_URL_PATTERN, TASK_ID_PATTERN, type TaskState, type TaskView } from '@protocol'
 import type { Deps } from './app'
 import { runnerAuth, type RunnerEnv } from './auth'
 import { COMMENT_ID_PATTERN, docKey, markerKey, taskKey, type Marker } from './galaxy-index'
@@ -122,7 +122,8 @@ export function parseTaskState(body: unknown): TaskState | null {
     (typeof result === 'object' &&
       result !== null &&
       ((result as { kind?: unknown }).kind === 'pr' || (result as { kind?: unknown }).kind === 'doc') &&
-      str((result as { url?: unknown }).url))
+      str((result as { url?: unknown }).url) &&
+      RESULT_URL_PATTERN.test((result as { url: string }).url))
   if (
     !str(b.project) || !str(b.worktree) || !strOrNull(b.branch) || !str(b.taskDir) || !str(b.workflow) ||
     !strOrNull(b.phase) || typeof b.ready !== 'boolean' || !resultOk ||

@@ -3,6 +3,7 @@ dist/
 *.tsbuildinfo
 .env
 .env.*
+!.env.example
 # Local MinIO data, if a bind mount is used instead of the named volume
 data/
 minio-data/

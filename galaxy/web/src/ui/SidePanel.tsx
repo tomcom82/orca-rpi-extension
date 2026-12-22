@@ -22,7 +22,7 @@ import {
   type ProjectView,
 } from '../state'
 import { CommentList } from './CommentList'
-import { RESULT_TEXT, sliceDoc } from './PhasePie'
+import { RESULT_TEXT, safeResult, sliceDoc } from './PhasePie'
 
 export function SidePanel() {
   const v = view.value
@@ -119,6 +119,7 @@ function PlanetDocs({ task }: { task: TaskView | undefined }) {
   const others = otherDocs(task)
   const ready = slices.find((s) => s.state === 'ready')
   const readyDoc = ready ? sliceDoc(ready) : null
+  const result = safeResult(task)
   const age = ageDays(task)
   return (
     <>
@@ -143,11 +144,11 @@ function PlanetDocs({ task }: { task: TaskView | undefined }) {
       {others.map((name) => (
         <DocRow key={name} task={task} name={name} ready={false} />
       ))}
-      {task.result && (
+      {result && (
         <div class="result">
           Result:{' '}
-          <a href={task.result.url} target="_blank" rel="noopener" data-result={task.result.kind}>
-            {RESULT_TEXT[task.result.kind]} ↗
+          <a href={result.url} target="_blank" rel="noopener" data-result={result.kind}>
+            {RESULT_TEXT[result.kind]} ↗
           </a>
         </div>
       )}

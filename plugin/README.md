@@ -42,7 +42,8 @@ The worker reads `<workspace>/.agents/artifacts/<task>/` and `<workspace>/.human
 for `NN-<kind>-*.md` (or `YYYY-MM-DD-<kind>.md`). A phase is done when its document exists
 (`research-questions`, `research`, `design-discussion`, `prd` or `product-requirements`, `tdd` or
 `tech-design`, `structure-outline` or `outline`); implement and PR write no such document, so they
-count as done once started. The next phase is the one after the furthest done phase in the chosen
+count as done once started. Implement also counts as started once the structure outline marks every
+phase heading ✅, as after implementing in a chat outside RPI Runner; PR is then the next phase. The next phase is the one after the furthest done phase in the chosen
 workflow, so skipping ahead never sends you back. The task directory defaults to the branch's
 (`feature/x` → `.agents/artifacts/feature-x`, then `.humanlayer/tasks/feature-x`), then the
 newest; "New task" asks for a description and lets the skill pick the directory, then follows
@@ -93,13 +94,16 @@ default; while it is off, RPI Runner sends nothing and works as described above.
   task's project, worktree, branch, workflow, furthest phase, whether it is ready for review, and
   its result. Only changed documents are sent. A task is ready when its phase needs your sign-off
   and its agent reported done (or the document went 30 s unchanged). Once the PR phase has started,
-  the result is the pull request `gh pr view` finds in the worktree (needs `gh` logged in); before
+  the result is the pull request `gh pr view` finds in the worktree (needs `gh` logged in; asked
+  every two minutes until it names one); before
   that, an EGM task whose implement phase has started links its design doc on the galaxy. Removing a worktree closes its task on the server.
 - **Reviews come back** as an iterate chat: every 10 s RPI Runner asks the server for sent reviews
   of its tasks. It writes the comments to `<task dir>/reviews/<doc>-<id>.md`, waits until no agent
-  in that worktree is working, then starts a new chat with `/rpi iterate the <phase> <task dir>;
+  in that worktree is working and no earlier review there is still with its agent, then starts a new chat with `/rpi iterate the <phase> <task dir>;
   apply the review in <file>`. When that chat finishes with the document changed, the revision is
   sent and the comments show resolved. Review files are never sent back.
+- **Permissions**: the sync adds `secrets:own` (for the API key), so Orca asks to approve the
+  plugin again on update, even while the sync stays off.
 - **Switch off**: turn off **Sync to galaxy server**. The sync stops at once: no timers, no requests.
 
 ## Adding a workflow

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Comment, Review } from '@protocol'
-import { GalaxyIndex } from '../src/galaxy-index'
+import { GalaxyIndex, markerKey } from '../src/galaxy-index'
+import type { BlobStore } from '../src/store'
 import {
   ALICE_KEY,
   closeTask,
   deleteComment,
   editComment,
+  getInbox,
   json,
   keysUnder,
   markComments,
@@ -13,6 +15,7 @@ import {
   postReview,
   PRD,
   putTask,
+  seededStore,
   setup,
   taskState,
 } from './helpers'
@@ -268,5 +271,77 @@ describe('GET /api/tasks/:taskId/comments', () => {
       ['c1', 'delivered'],
       ['c2', 'sent'],
     ])
+  })
+})
+
+describe('edit and delete while Send review is being written', () => {
+  /** A store whose review write waits until `release()`. */
+  function slowReviews(inner: BlobStore = seededStore()) {
+    let release = () => {}
+    let started = () => {}
+    const writing = new Promise<void>((resolve) => (started = resolve))
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const store: BlobStore = {
+      ...inner,
+      list: (prefix) => inner.list(prefix),
+      async putIfAbsent(key, body, type) {
+        if (key.includes('-review-')) {
+          started()
+          await gate
+        }
+        return inner.putIfAbsent(key, body, type)
+      },
+    }
+    return { store, writing, release: () => release() }
+  }
+
+  it('refuses them, and a second Send review, until the review is in; it sends what was there', async () => {
+    const slow = slowReviews()
+    const { app } = await setup(slow.store)
+    await putTask(app, 't1', taskState({ docs: [PRD] }))
+    await postComment(app, 't1', { doc: PRD, paragraphLine: 1, text: 'one' })
+    await postComment(app, 't1', { doc: PRD, paragraphLine: 2, text: 'two' })
+
+    const sending = postReview(app, 't1', PRD)
+    await slow.writing
+    expect((await deleteComment(app, 't1', 'id-2')).status).toBe(409)
+    expect((await editComment(app, 't1', 'id-1', 'changed')).status).toBe(409)
+    expect((await postReview(app, 't1', PRD)).status).toBe(409)
+    slow.release()
+
+    const review = await json<Review>(await sending)
+    expect(review.comments.map((c) => c.text)).toEqual(['one', 'two'])
+    expect((await comments(app)).map((c) => c.state)).toEqual(['sent', 'sent'])
+    // Once in, the inbox lists it with both, and marking both delivered empties it.
+    expect((await json<Review[]>(await getInbox(app))).map((r) => r.comments.length)).toEqual([2])
+    await markComments(app, 't1', 'delivered', ['id-1', 'id-2'])
+    expect(await json<Review[]>(await getInbox(app))).toEqual([])
+  })
+})
+
+describe('a review holding a deleted comment', () => {
+  it('leaves it out of the inbox, so delivering the others ends the review', async () => {
+    // As written before the guard: id-2 deleted after the review took it.
+    const { app, store } = await withTask()
+    await postComment(app, 't1', { doc: PRD, paragraphLine: 1, text: 'keep' })
+    await postComment(app, 't1', { doc: PRD, paragraphLine: 2, text: 'deleted' })
+    await postReview(app, 't1', PRD)
+    await store.putIfAbsent(markerKey('t1', PRD, 'id-2', 'deleted'), '{}', 'application/json')
+    const restarted = await setup(store)
+
+    const inbox = await json<Review[]>(await getInbox(restarted.app))
+    expect(inbox.map((r) => r.comments.map((c) => c.id))).toEqual([['id-1']])
+    await markComments(restarted.app, 't1', 'delivered', ['id-1'])
+    expect(await json<Review[]>(await getInbox(restarted.app))).toEqual([])
+  })
+
+  it('a review left with no comment is not in the inbox', async () => {
+    const store = seededStore()
+    const { app } = await setup(store)
+    await putTask(app, 't1', taskState({ docs: [PRD] }))
+    await postComment(app, 't1', { doc: PRD, paragraphLine: 1, text: 'gone' })
+    await postReview(app, 't1', PRD)
+    await store.putIfAbsent(markerKey('t1', PRD, 'id-1', 'deleted'), '{}', 'application/json')
+    expect(await json<Review[]>(await getInbox((await setup(store)).app))).toEqual([])
   })
 })

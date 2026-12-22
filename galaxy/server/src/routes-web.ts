@@ -1,4 +1,5 @@
-// What the website reads, and the lead's comments. No login on the demo machine. Comments,
+// What the website reads, and the lead's comments. No login: docker-compose publishes the server on
+// 127.0.0.1 only, so only the demo machine reaches it. Comments,
 // reviews and markers are new objects, written once (putIfAbsent); nothing here overwrites or
 // removes an object: deleting a draft adds a `.deleted` marker.
 import { Hono, type Context } from 'hono'
@@ -36,6 +37,9 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: 'body too large' }, 413),
   })
+  /** `<taskId>/<doc>` while its Send review is being written: its drafts cannot change meanwhile. */
+  const sending = new Set<string>()
+  const sendKey = (taskId: string, doc: string) => `${taskId}/${doc}`
 
   /** The open task the website may comment on, or the error response. */
   function commentable(c: Context, taskId: string): TaskView | Response {
@@ -104,16 +108,24 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     const doc = body?.doc
     if (typeof doc !== 'string' || !DOC_NAME_PATTERN.test(doc)) return c.json({ error: 'bad document name' }, 400)
+    const busy = sendKey(task.id, doc)
+    if (sending.has(busy)) return c.json({ error: 'a review of this document is being sent' }, 409)
     const drafts = index.drafts(task.id, doc)
     if (!drafts.length) return c.json({ error: 'no comments to send' }, 400)
 
     const at = now()
     const review: ReviewRecord = { id: newId(), doc, commentIds: drafts.map((d) => d.id), createdAt: at.toISOString() }
     const key = reviewKey(task.id, doc, at, review.id)
-    if (!(await store.putIfAbsent(key, JSON.stringify(review, null, 2), 'application/json'))) {
-      return c.json({ error: 'review id already used; send it again' }, 409)
+    // No edit or delete of these drafts until the review is in the index (see ownDraft).
+    sending.add(busy)
+    try {
+      if (!(await store.putIfAbsent(key, JSON.stringify(review, null, 2), 'application/json'))) {
+        return c.json({ error: 'review id already used; send it again' }, 409)
+      }
+      index.apply({ kind: 'review', taskId: task.id, review })
+    } finally {
+      sending.delete(busy)
     }
-    index.apply({ kind: 'review', taskId: task.id, review })
     events.publish({ type: 'comments.changed', taskId: task.id, doc })
     const comments = drafts.map((d) => ({ ...d, state: 'sent' as const }))
     return c.json({ id: review.id, taskId: task.id, doc, comments, createdAt: review.createdAt } satisfies Review, 201)
@@ -128,7 +140,9 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
     if (!COMMENT_ID_PATTERN.test(commentId)) return c.json({ error: 'bad comment id' }, 400)
     const comment = index.commentList(task.id).find((x) => x.id === commentId)
     if (!comment) return c.json({ error: 'unknown comment' }, 404)
-    if (comment.state !== 'draft') return c.json({ error: `only a comment not yet sent can be ${action}` }, 409)
+    if (comment.state !== 'draft' || sending.has(sendKey(task.id, comment.doc))) {
+      return c.json({ error: `only a comment not yet sent can be ${action}` }, 409)
+    }
     return { task, comment }
   }
 
@@ -140,7 +154,7 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
     const text = commentText((await c.req.json().catch(() => null)) as Record<string, unknown> | null)
     if (!text) return c.json({ error: TEXT_ERROR }, 400)
     // Sent meanwhile (the body was still arriving): the agent may already have the old text.
-    if (!index.drafts(task.id, comment.doc).some((d) => d.id === comment.id)) {
+    if (sending.has(sendKey(task.id, comment.doc)) || !index.drafts(task.id, comment.doc).some((d) => d.id === comment.id)) {
       return c.json({ error: 'only a comment not yet sent can be edited' }, 409)
     }
     // In the index before the write, so a Send review arriving meanwhile sends the new text.

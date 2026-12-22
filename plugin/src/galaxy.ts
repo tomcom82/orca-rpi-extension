@@ -5,13 +5,14 @@
 // finishes with the document changed. Off by default: while "Sync to galaxy server" is off, or the
 // URL or API key is missing, nothing here fetches or sets a timer. All server work runs on one
 // serial queue, so two triggers never send the same task twice or launch the same review twice.
-// A task's result link comes from the worktree too: once its PR phase has started, each scan asks
-// `gh pr view` until it names the pull request; an EGM task links its design doc on the galaxy.
+// A task's result link comes from the worktree too: once its PR phase has started, `gh pr view` is
+// asked every two minutes until it names the pull request; an EGM task links its design doc on the
+// galaxy. Only one review per worktree is with an agent at a time; the next waits for its done.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DOC_NAME_PATTERN, GALAXY_PROTOCOL, PROTOCOL_HEADER, type Review, type TaskState } from './galaxy-protocol'
+import { DOC_NAME_PATTERN, GALAXY_PROTOCOL, PROTOCOL_HEADER, TASK_ID_PATTERN, type Review, type TaskState } from './galaxy-protocol'
 import type { GalaxyLogEntry, GalaxyStatus } from './protocol'
 import { cli, clock, configKey, documents, exists, launchAgent, taskDirs, taskRoots, withOutlineDone, type Workspace } from './tasks'
 import { classify, designPath, findWorkflow, phaseById, progress, readyPhase, WORKFLOWS, type Progress, type Workflow } from './workflows'
@@ -27,6 +28,9 @@ export const INBOX_MS = 10_000
 const TIMEOUT_MS = 15_000
 /** The server refuses larger bodies. */
 const MAX_DOC_BYTES = 2 * 1024 * 1024
+/** How long `gh pr view` may take, and how long until it is asked again after it named no PR. */
+const GH_TIMEOUT_MS = 10_000
+export const PR_RETRY_MS = 120_000
 /** How many sync events the Galaxy tab's log keeps. */
 export const LOG_SIZE = 20
 
@@ -47,6 +51,8 @@ type TaskRecord = {
   refused?: boolean
   /** The pull request `gh` found for the worktree; asked no more once known. */
   pr?: string
+  /** When `gh pr view` last named no PR; asked again PR_RETRY_MS later. */
+  prTriedAt?: number
 }
 const RECORD_PREFIX = 'galaxy:task:'
 const recordKey = (path: string, taskDir: string) => `${RECORD_PREFIX}${path}:${taskDir}`
@@ -305,7 +311,7 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
   /** The worktree's pull request as `gh pr view` names it; null without `gh`, a login or a PR. */
   async function pullRequest(ws: ListedWorkspace): Promise<string | null> {
     try {
-      const url = (JSON.parse(await cli.run('gh', ['pr', 'view', '--json', 'url'], ws.path)) as { url?: unknown }).url
+      const url = (JSON.parse(await cli.run('gh', ['pr', 'view', '--json', 'url'], ws.path, GH_TIMEOUT_MS)) as { url?: unknown }).url
       return typeof url === 'string' && /^https?:\/\//.test(url) ? url : null
     } catch {
       // Asked again next scan.
@@ -324,9 +330,16 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
     status: Progress,
     designDoc: string | null
   ): Promise<TaskState['result']> {
-    if (!record.pr && status.phases.some((p) => p.id === 'pr' && p.launchedAt !== undefined)) {
+    const prStarted = status.phases.some((p) => p.id === 'pr' && p.launchedAt !== undefined)
+    // Each try runs on the serial queue, so a slow `gh` is asked rarely, not on every scan.
+    if (!record.pr && prStarted && clock.now() - (record.prTriedAt ?? -Infinity) >= PR_RETRY_MS) {
       const url = await pullRequest(ws)
-      if (url) record.pr = url
+      if (url) {
+        record.pr = url
+        delete record.prTriedAt
+      } else {
+        record.prTriedAt = clock.now()
+      }
     }
     if (record.pr) return { kind: 'pr', url: record.pr }
     // A finished task links its outcome: the design is final once implement (or the PR) started.
@@ -567,14 +580,19 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
     return `${out.join('\n')}\n`
   }
 
-  /** Whether an agent in the workspace is working; a new chat waits until none is. */
-  async function busy(ws: ListedWorkspace): Promise<boolean> {
+  /** Whether a new chat must wait: another review of the worktree is still with its agent (launched,
+   *  its done not yet seen), an agent there is working, or Orca cannot say. */
+  async function busy(ws: ListedWorkspace, reviewId: string): Promise<boolean> {
+    const launched = (await pendingReviews()).some(
+      (r) => r.id !== reviewId && r.path === ws.path && r.launchedAt !== null && !r.resolving
+    )
+    if (launched) return true
     try {
       const { agents } = await orca.host.call('agents.list', { workspaceId: ws.id })
       return agents.some((a) => a.state === 'working')
     } catch (error) {
-      note('error', `agents.list: ${(error as Error).message}`)
-      return false
+      note('error', `agents.list: ${(error as Error).message}; review waits`)
+      return true
     }
   }
 
@@ -629,7 +647,7 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
       note('info', `review ${review.id} written to ${file}`)
     }
     if (pending.launchedAt === null) {
-      if (await busy(ws)) return
+      if (await busy(ws, review.id)) return
       // Record first, so a second poll cannot launch it again.
       pending.docHash = await hashFile(join(ws.path, record.taskDir, review.doc))
       pending.launchedAt = clock.now()
@@ -666,6 +684,11 @@ export function startGalaxySync(orca: OrcaWorkerApi): GalaxySync {
       const record = byId.get(review.taskId)
       // Another machine's task, or one the server refuses: not for this runner.
       if (!record || record.refused || !review.comments.length) continue
+      // Both become a file path in the worktree: nothing else than a plain name may reach the disk.
+      if (!TASK_ID_PATTERN.test(review.id) || !DOC_NAME_PATTERN.test(review.doc)) {
+        note('error', `review ${JSON.stringify(review.id).slice(0, 80)}: bad review id or document name; skipped`)
+        continue
+      }
       const ws = workspaces.find((w) => w.path === record.path)
       if (!ws || !syncable(ws, projects)) continue
       await deliver(c, review, record, ws, projects)

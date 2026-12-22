@@ -2,7 +2,7 @@
 // written; the phase waiting for review glows yellow. A written slice opens its newest document in
 // the reader; a finished task links its result (PR or design doc) in the middle.
 import type { TaskView } from '@protocol'
-import { DOC_NAME_PATTERN } from '@protocol'
+import { DOC_NAME_PATTERN, RESULT_URL_PATTERN } from '@protocol'
 import { openDoc } from '../api'
 import { COLORS, starLook } from '../palette'
 import { ageDays, phaseSlices, plural, taskName, type PhaseSlice } from '../state'
@@ -31,6 +31,11 @@ function slicePath(k: number, step: number): string {
 /** How a task's result link reads, in the pie and the side panel. */
 export const RESULT_TEXT = { pr: 'pull request', doc: 'design doc' } as const
 
+/** The task's result when its link is http(s); anything else (a `javascript:` URL) is not linked. */
+export function safeResult(task: TaskView): TaskView['result'] {
+  return task.result && RESULT_URL_PATTERN.test(task.result.url) ? task.result : null
+}
+
 /** The document a slice opens: its newest one the server can serve. */
 export function sliceDoc(slice: PhaseSlice): string | null {
   return [...slice.docs].reverse().find((name) => DOC_NAME_PATTERN.test(name)) ?? null
@@ -41,6 +46,7 @@ export function PhasePie({ task, now = Date.now() }: { task: TaskView; now?: num
   const step = (2 * Math.PI) / Math.max(1, slices.length)
   const glow = starLook(task.project).glow
   const age = ageDays(task, now)
+  const result = safeResult(task)
 
   const written = slices.filter((s) => s.state !== 'missing').length
 
@@ -81,18 +87,18 @@ export function PhasePie({ task, now = Date.now() }: { task: TaskView; now?: num
         )
       })}
       <circle r={R0 - 8} fill="#0b0d18" stroke="#ffffff22" />
-      <text y={task.result ? -6 : 4} text-anchor="middle" class="slicelabel">
+      <text y={result ? -6 : 4} text-anchor="middle" class="slicelabel">
         {written} / {slices.length}
       </text>
-      {!task.result && (
+      {!result && (
         <text y="18" text-anchor="middle" class="slicesub">
           phases written
         </text>
       )}
-      {task.result && (
-        <a href={task.result.url} target="_blank" rel="noopener" class="pielink" data-result={task.result.kind}>
+      {result && (
+        <a href={result.url} target="_blank" rel="noopener" class="pielink" data-result={result.kind}>
           <text y="14" text-anchor="middle">
-            {RESULT_TEXT[task.result.kind]} ↗
+            {RESULT_TEXT[result.kind]} ↗
           </text>
         </a>
       )}

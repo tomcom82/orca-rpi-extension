@@ -195,7 +195,8 @@ export class GalaxyIndex {
     return this.commentList(taskId, doc).filter((c) => c.state === 'draft')
   }
 
-  /** Sent reviews of the owner's open tasks with a comment not yet delivered, oldest first. */
+  /** Sent reviews of the owner's open tasks with a comment not yet delivered, oldest first; deleted
+   *  comments are left out. */
   inbox(owner: string): Review[] {
     const out: Review[] = []
     for (const task of this.openTasks()) {
@@ -204,8 +205,9 @@ export class GalaxyIndex {
       if (!entry) continue
       const all = new Map(this.commentList(task.id).map((c) => [c.id, c]))
       for (const review of entry.reviews) {
-        if (review.commentIds.every((id) => entry.delivered.has(id))) continue
+        // A deleted comment is never delivered, so only the others count.
         const comments = review.commentIds.map((id) => all.get(id)).filter((c): c is Comment => !!c)
+        if (comments.every((c) => entry.delivered.has(c.id))) continue
         out.push({ id: review.id, taskId: task.id, doc: review.doc, comments, createdAt: review.createdAt })
       }
     }

@@ -1,7 +1,7 @@
 // The side panel while reading: every comment on the document with its state, newest first, and
 // Send review, which hands the drafts to RPI Runner. A comment whose line no longer starts a block
 // (the agent rewrote that part) stays listed as "paragraph changed". A comment not yet sent can be
-// edited or deleted; once sent it is the agent's to answer.
+// edited or deleted until Send review is pressed; once sent it is the agent's to answer.
 import { useState } from 'preact/hooks'
 import type { CommentState, TaskView } from '@protocol'
 import { deleteComment, editComment, sendReview } from '../api'
@@ -87,7 +87,7 @@ export function CommentList({ task, doc }: { task: TaskView; doc: string }) {
               <>
                 <div class="text">{c.text}</div>
                 <span class={`chip ${chip}`}>{words}</span>
-                {c.state === 'draft' && (
+                {c.state === 'draft' && !sending && (
                   <span class="tools">
                     <button
                       type="button"
