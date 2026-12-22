@@ -146,8 +146,14 @@ body.reading #flat { opacity: 0; pointer-events: none; }
 .blk:hover { background: #ffffff08; }
 #reader .blk .add {
   position: absolute; right: -36px; top: 5px; width: 26px; height: 26px; padding: 0; margin: 0; border-radius: 50%; opacity: 0;
-  background: var(--ready); color: #1a1400; border: none; font-weight: 700;
+  background: var(--ready); color: #1a1400; border: none; font-size: 0;
 }
+/* The + is two bars centred in the circle: a text glyph sits on the font's baseline, off centre. */
+#reader .blk .add::before, #reader .blk .add::after {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 2px; border-radius: 1px;
+  background: currentColor; transform: translate(-50%, -50%);
+}
+#reader .blk .add::after { transform: translate(-50%, -50%) rotate(90deg); }
 /* Needs the #reader id too: without it the rule above (an id selector) wins and `+` never shows. */
 #reader .blk:hover .add, #reader .blk .add:focus-visible { opacity: 1; }
 .blk.has { box-shadow: inset 3px 0 0 var(--ready); background: #ffcc4d0d; }

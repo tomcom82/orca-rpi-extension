@@ -49,7 +49,13 @@ export function Reader({ taskId, doc }: { taskId: string; doc: string }) {
           const kind = HEADINGS.has(b.tag) ? 'heading' : b.mermaid !== undefined ? 'diagram' : 'paragraph'
           return (
             <div key={b.line} class={`blk${mark}`} data-blk={b.line}>
-              <button type="button" class="add" title={`Comment on this ${kind} (line ${b.line})`} onClick={() => setEditing(b.line)}>
+              <button
+                type="button"
+                class="add"
+                title={`Comment on this ${kind} (line ${b.line})`}
+                aria-label={`Comment on this ${kind} (line ${b.line})`}
+                onClick={() => setEditing(b.line)}
+              >
                 +
               </button>
               {b.mermaid !== undefined ? (

@@ -89,6 +89,8 @@ async function open(file: string): Promise<void> {
 const configure = (config: RunnerConfig) => run(() => plugin.request('runner.configure', config))
 
 async function start(): Promise<void> {
+  // Already starting: a double click or ⌘+Enter would launch a second chat.
+  if (read(busy)) return
   const s = read(state)
   const task = read(draft)
   // ⌘+Enter in an empty task box has nothing to start with.

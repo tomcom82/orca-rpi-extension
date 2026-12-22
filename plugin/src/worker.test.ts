@@ -164,6 +164,22 @@ test('starts the next phase as a chat in the workspace', async () => {
   await worker.deactivate()
 })
 
+test('a second start while one is launching is refused: one chat, not two', async () => {
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  await worker.request('runner.configure', { workflowId: 'prd' })
+  // A double click: both requests arrive before the first launch returns.
+  const [first, second] = await Promise.allSettled([worker.request('runner.start', {}), worker.request('runner.start', {})])
+  assert.equal(first.status, 'fulfilled')
+  assert.equal(second.status, 'rejected')
+  assert.match(String((second as PromiseRejectedResult).reason), /already starting/)
+  assert.equal(launches.length, 1)
+
+  // Once it has started, the next press works again.
+  await worker.request('runner.start', {})
+  assert.equal(launches.length, 2)
+  await worker.deactivate()
+})
+
 test('Oneshot implements from the task, then opens the PR', async () => {
   await rm(join(root, '.agents/artifacts'), { recursive: true })
   const worker = await mountWorker(main, { host: host(), events: EVENTS })

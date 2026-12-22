@@ -276,8 +276,22 @@ export default function activate(orca: OrcaWorkerApi): void {
     return state
   }
 
-  /** Starts the next phase of `ws` and answers its title. */
+  /** Workspaces with a start in progress: a second press (a double click, ⌘+Enter and a click,
+   *  or two open panels) must not launch the same phase twice. */
+  const starting = new Set<string>()
+
+  /** Starts the next phase of `ws` and answers its title; refuses while one is starting there. */
   async function startNext(ws: Workspace): Promise<string> {
+    if (starting.has(ws.path)) throw failure('A phase is already starting in this workspace.')
+    starting.add(ws.path)
+    try {
+      return await launchNext(ws)
+    } finally {
+      starting.delete(ws.path)
+    }
+  }
+
+  async function launchNext(ws: Workspace): Promise<string> {
     const { state, promptDir } = await inspect(ws)
     const next = state.next
     if (!next) throw failure('Every phase of this workflow has already started.')
