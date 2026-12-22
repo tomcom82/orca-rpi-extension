@@ -45,7 +45,9 @@
     ],
     "events": [
       { "on": "workspace.changed" },
-      { "on": "agent.status.changed" }
+      { "on": "agent.status.changed" },
+      { "on": "workspace.created" },
+      { "on": "workspace.removed" }
     ],
     "settings": [
       {
@@ -78,6 +80,20 @@
         "type": "string",
         "default": "",
         "placeholder": "/Applications/Orca.app/Contents/Resources/bin/orca"
+      },
+      {
+        "key": "galaxySync",
+        "title": "Sync to galaxy server",
+        "description": "Send every worktree's task documents to the galaxy server. Enter the API key on the RPI Runner panel's Galaxy tab.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "galaxyUrl",
+        "title": "Galaxy server URL",
+        "type": "string",
+        "default": "",
+        "placeholder": "http://localhost:8787"
       }
     ]
   },
@@ -87,6 +103,7 @@
     { "kind": "agent:read" },
     { "kind": "storage:own" },
     { "kind": "settings:own" },
-    { "kind": "notifications:show" }
+    { "kind": "notifications:show" },
+    { "kind": "secrets:own" }
   ]
 }

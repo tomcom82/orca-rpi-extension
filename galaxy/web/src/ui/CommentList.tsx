@@ -1,0 +1,131 @@
+// The side panel while reading: every comment on the document with its state, newest first, and
+// Send review, which hands the drafts to RPI Runner. A comment whose line no longer starts a block
+// (the agent rewrote that part) stays listed as "paragraph changed". A comment not yet sent can be
+// edited or deleted; once sent it is the agent's to answer.
+import { useState } from 'preact/hooks'
+import type { CommentState, TaskView } from '@protocol'
+import { deleteComment, editComment, sendReview } from '../api'
+import { openPlanet, reader, readerBlocks, taskName } from '../state'
+import { CommentBox } from './CommentBox'
+import { blockElement } from './Reader'
+
+/** Chip class and words per state, as in the mockup. */
+export const CHIP: Record<CommentState, [string, string]> = {
+  draft: ['sent', 'sent · waiting for Send review'],
+  sent: ['sent', 'sent'],
+  delivered: ['agent', 'with agent'],
+  resolved: ['resolved', 'resolved'],
+}
+
+export function CommentList({ task, doc }: { task: TaskView; doc: string }) {
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  const { text, comments } = reader.value
+  const byLine = new Map(readerBlocks.value.map((b) => [b.line, b]))
+  const drafts = comments.filter((c) => c.state === 'draft')
+
+  async function remove(commentId: string) {
+    setError(null)
+    try {
+      await deleteComment(task.id, doc, commentId)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  async function send() {
+    setSending(true)
+    setError(null)
+    try {
+      await sendReview(task.id, doc)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <>
+      <button type="button" class="back" onClick={() => openPlanet(task.id)}>
+        ← {taskName(task)}
+      </button>
+      <h2>Review {doc}</h2>
+      <div class="sub">
+        Hover a paragraph and press + to comment. Comments are saved right away; Send review hands them to the agent.
+      </div>
+      {comments.length === 0 && <p class="hint">No comments yet.</p>}
+      {[...comments].reverse().map((c) => {
+        const block = byLine.get(c.paragraphLine)
+        const [chip, words] = CHIP[c.state]
+        return (
+          <div
+            key={c.id}
+            class="cmt"
+            data-comment={c.id}
+            onClick={() => blockElement(c.paragraphLine)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+          >
+            <div class="quote">
+              line {c.paragraphLine} ·{' '}
+              {block ? block.text : text === null ? '…' : <span class="changed">paragraph changed</span>}
+            </div>
+            {editing === c.id ? (
+              // Clicks in the box must not scroll the reader.
+              <div onClick={(e) => e.stopPropagation()}>
+                <CommentBox
+                  initial={c.text}
+                  saveLabel="Save"
+                  onCancel={() => setEditing(null)}
+                  onSave={async (value) => {
+                    await editComment(task.id, doc, c.id, value)
+                    setEditing(null)
+                  }}
+                />
+              </div>
+            ) : (
+              <>
+                <div class="text">{c.text}</div>
+                <span class={`chip ${chip}`}>{words}</span>
+                {c.state === 'draft' && (
+                  <span class="tools">
+                    <button
+                      type="button"
+                      class="edit"
+                      title="Edit this comment; it has not been sent yet"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setEditing(c.id)
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      class="del"
+                      title="Delete this comment; it has not been sent yet"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void remove(c.id)
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        )
+      })}
+      <button type="button" class="primary" disabled={!drafts.length || sending} onClick={() => void send()}>
+        {sending ? 'Sending…' : `Send review (${drafts.length})`}
+      </button>
+      {error && <p class="hint error">{error}</p>}
+      <p class="hint">
+        RPI Runner picks the review up, writes it to a review file in worktree <b>{task.worktree}</b>, and asks the agent to run the
+        RPI iterate step.
+      </p>
+    </>
+  )
+}

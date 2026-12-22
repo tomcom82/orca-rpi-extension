@@ -1,0 +1,333 @@
+// One signal store shared by the Three.js scene and the Preact overlay. SSE handlers and clicks
+// only call the actions below; the scene (through effect()) and the overlay both observe it.
+import { batch, computed, signal } from '@preact/signals'
+import type { Comment, CommentState, GalaxyEvent, Project, TaskView } from '@protocol'
+import { designPath, findWorkflow, phaseById, progress } from '@workflows'
+import { blocks, type Block } from './markdown'
+import { toast } from './toasts'
+
+export type View =
+  | { mode: 'galaxy' }
+  | { mode: 'system'; project: string }
+  | { mode: 'planet'; project: string; taskId: string }
+  | { mode: 'reader'; project: string; taskId: string; doc: string }
+
+/** A star: a project with at least one open task. */
+export type ProjectView = { name: string; tasks: TaskView[]; ready: number }
+
+export type Connection = 'connecting' | 'live' | 'offline'
+
+/** Open tasks by id. Closed tasks never stay here: the website shows open tasks only. */
+export const tasks = signal<ReadonlyMap<string, TaskView>>(new Map())
+export const view = signal<View>({ mode: 'galaxy' })
+export const connection = signal<Connection>('connecting')
+export const projects = computed(() => groupOpenTasksByProject(tasks.value))
+
+/** Tasks closed while the page is open, by id, until the scene has spiralled their planet into
+ *  the star (endClosing). They are no longer in `tasks`, so lists and counts drop them at once. */
+export const closing = signal<ReadonlyMap<string, TaskView>>(new Map())
+/** Projects whose last open task closed while the page is open: their star goes supernova. The
+ *  scene takes them out with endDying once the explosion starts; a new task brings the star back. */
+export const dying = signal<ReadonlySet<string>>(new Set())
+
+/** The document open in the reader: its Markdown (null while loading), comments and any error. */
+export const reader = signal<{ text: string | null; comments: Comment[]; error: string | null }>({
+  text: null,
+  comments: [],
+  error: null,
+})
+/** The open document cut into commentable blocks. */
+export const readerBlocks = computed<Block[]>(() => (reader.value.text === null ? [] : blocks(reader.value.text)))
+
+/** Open tasks grouped by project, projects by name, tasks oldest first (as the server sends them). */
+export function groupOpenTasksByProject(all: ReadonlyMap<string, TaskView>): ProjectView[] {
+  const byName = new Map<string, TaskView[]>()
+  for (const task of all.values()) {
+    if (task.closedAt) continue
+    const list = byName.get(task.project) ?? []
+    list.push(task)
+    byName.set(task.project, list)
+  }
+  return [...byName.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, list]) => {
+      list.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      return { name, tasks: list, ready: list.filter((t) => t.ready).length }
+    })
+}
+
+// ---------- actions ----------
+
+/** `GET /api/galaxy` answered: replace every task. */
+export function setGalaxy(list: readonly Project[]): void {
+  const next = new Map<string, TaskView>()
+  for (const project of list) for (const task of project.tasks) if (!task.closedAt) next.set(task.id, task)
+  batch(() => {
+    tasks.value = next
+    keepViewValid()
+  })
+}
+
+/** One SSE event from `/api/events`. */
+export function applyEvent(event: GalaxyEvent): void {
+  switch (event.type) {
+    case 'task.updated': {
+      if (event.task.closedAt) {
+        closeTask(event.task.id)
+        return
+      }
+      const next = new Map(tasks.value)
+      next.set(event.task.id, event.task)
+      batch(() => {
+        tasks.value = next
+        // A new task brings a dying star back before it explodes.
+        if (dying.value.has(event.task.project)) dying.value = without(dying.value, event.task.project)
+        keepViewValid()
+      })
+      return
+    }
+    case 'task.closed':
+      closeTask(event.taskId)
+      return
+    case 'comments.changed':
+      // Only the open reader shows comments; api.ts reloads them (see followEvent and noteComments).
+      return
+  }
+}
+
+/** An open task's worktree went away: its planet spirals in, and its star dies with its last task. */
+function closeTask(id: string): void {
+  const task = tasks.value.get(id)
+  if (!task) return
+  const next = new Map(tasks.value)
+  next.delete(id)
+  const last = ![...next.values()].some((t) => t.project === task.project)
+  batch(() => {
+    tasks.value = next
+    closing.value = new Map(closing.value).set(id, task)
+    if (last) dying.value = new Set(dying.value).add(task.project)
+    keepViewValid()
+  })
+  toast('Worktree ', { b: task.worktree }, ' removed · task ', { b: taskName(task) }, ' closed in S3 (kept in the archive)')
+  if (last) toast('Last open task of ', { b: task.project }, ' closed · the star goes supernova')
+}
+
+/** The scene finished the spiral-in of a closed task's planet. */
+export function endClosing(id: string): void {
+  if (!closing.value.has(id)) return
+  const next = new Map(closing.value)
+  next.delete(id)
+  closing.value = next
+}
+
+/** The scene started the supernova of a project's star; the remnant is the scene's alone. */
+export function endDying(project: string): void {
+  if (dying.value.has(project)) dying.value = without(dying.value, project)
+}
+
+function without<T>(set: ReadonlySet<T>, item: T): Set<T> {
+  const next = new Set(set)
+  next.delete(item)
+  return next
+}
+
+/** The comment states last seen per `taskId/doc`, to tell what changed since. */
+const seenComments = new Map<string, Map<string, CommentState>>()
+
+/** Comments of a document as just loaded. Compared with the last load of the same document, the
+ *  comments that moved on raise a toast: review sent, picked up by RPI Runner, resolved. The first
+ *  load of a document only records them. */
+export function noteComments(taskId: string, doc: string, comments: readonly Comment[]): void {
+  const key = `${taskId}/${doc}`
+  const before = seenComments.get(key)
+  seenComments.set(key, new Map(comments.map((c) => [c.id, c.state])))
+  if (!before) return
+  const moved = (state: CommentState) => comments.filter((c) => c.state === state && before.has(c.id) && before.get(c.id) !== state).length
+  const task = tasks.value.get(taskId)
+  const sent = moved('sent')
+  const delivered = moved('delivered')
+  const resolved = moved('resolved')
+  if (sent) toast('Review sent · ', plural(sent, 'comment'), ' on ', { b: doc }, ' written to S3 for RPI Runner')
+  if (delivered) {
+    toast(
+      'RPI Runner picked up ',
+      plural(delivered, 'comment'),
+      ' · the agent in ',
+      { b: task?.worktree ?? 'its worktree' },
+      ' runs ',
+      { code: '/rpi iterate' },
+      ' · planet turns grey',
+    )
+  }
+  if (resolved) toast('Revised ', { b: doc }, ' synced · ', plural(resolved, 'comment'), ' resolved')
+}
+
+/** Forgets what noteComments has seen; for tests. */
+export function forgetComments(): void {
+  seenComments.clear()
+}
+
+/** The task and document the reader shows, or null outside the reader. */
+export function readerDoc(): { taskId: string; doc: string } | null {
+  const v = view.value
+  return v.mode === 'reader' ? { taskId: v.taskId, doc: v.doc } : null
+}
+
+/** Whether the reader shows this document (of this task, when `doc` is left out). */
+export function readerShows(taskId: string, doc?: string): boolean {
+  const open = readerDoc()
+  return !!open && open.taskId === taskId && (doc === undefined || open.doc === doc)
+}
+
+/** Opens a document of the task in the reader; api.openDoc loads its text and comments. */
+export function openReader(taskId: string, doc: string): void {
+  const task = tasks.value.get(taskId)
+  if (!task) return
+  batch(() => {
+    if (!readerShows(taskId, doc)) reader.value = { text: null, comments: [], error: null }
+    view.value = { mode: 'reader', project: task.project, taskId, doc }
+  })
+}
+
+/** The document's Markdown arrived; ignored when the reader moved on meanwhile. */
+export function setReaderText(taskId: string, doc: string, text: string): void {
+  if (readerShows(taskId, doc)) reader.value = { ...reader.value, text, error: null }
+}
+
+export function setReaderComments(taskId: string, doc: string, comments: Comment[]): void {
+  noteComments(taskId, doc, comments)
+  if (readerShows(taskId, doc)) reader.value = { ...reader.value, comments }
+}
+
+export function setReaderError(taskId: string, doc: string, error: string): void {
+  if (readerShows(taskId, doc)) reader.value = { ...reader.value, error }
+}
+
+export function openGalaxy(): void {
+  view.value = { mode: 'galaxy' }
+}
+
+export function openSystem(project: string): void {
+  if (projects.value.some((p) => p.name === project)) view.value = { mode: 'system', project }
+}
+
+export function openPlanet(taskId: string): void {
+  const task = tasks.value.get(taskId)
+  if (task) view.value = { mode: 'planet', project: task.project, taskId }
+}
+
+/** One level up: reader → planet → system → galaxy. */
+export function back(): void {
+  const v = view.value
+  if (v.mode === 'reader') openPlanet(v.taskId)
+  else if (v.mode === 'planet') openSystem(v.project)
+  else openGalaxy()
+}
+
+/** After tasks change: a view whose task or star is gone steps out to what still exists. */
+function keepViewValid(): void {
+  const v = view.value
+  if (v.mode === 'galaxy') return
+  const hasProject = projects.value.some((p) => p.name === v.project)
+  if ((v.mode === 'planet' || v.mode === 'reader') && tasks.value.has(v.taskId)) return
+  if (v.mode === 'system' && hasProject) return
+  view.value = hasProject ? { mode: 'system', project: v.project } : { mode: 'galaxy' }
+}
+
+// ---------- derived, pure ----------
+
+export const DAY_MS = 86_400_000
+
+/** Orbits by the task's age, as in the mockup: this week, last week, older. */
+export const RINGS = [
+  { maxDays: 7, label: 'this week' },
+  { maxDays: 14, label: 'last week' },
+  { maxDays: Infinity, label: 'older' },
+] as const
+
+export function ageDays(task: Pick<TaskView, 'createdAt'>, now = Date.now()): number {
+  const created = Date.parse(task.createdAt)
+  return Number.isFinite(created) ? Math.max(0, Math.floor((now - created) / DAY_MS)) : 0
+}
+
+export function ringOf(task: Pick<TaskView, 'createdAt'>, now = Date.now()): number {
+  const age = ageDays(task, now)
+  return RINGS.findIndex((ring) => age <= ring.maxDays)
+}
+
+/** The task's name: the last segment of its task directory. */
+export function taskName(task: Pick<TaskView, 'taskDir' | 'worktree'>): string {
+  return task.taskDir.split('/').filter(Boolean).pop() ?? task.worktree
+}
+
+export type TaskStatus = 'ready' | 'done' | 'working'
+
+export function statusOf(task: Pick<TaskView, 'ready' | 'result'>): TaskStatus {
+  return task.ready ? 'ready' : task.result ? 'done' : 'working'
+}
+
+/** The phase in words, as the planet label and side panel show it: "PRD ready", "outline", "PR". */
+export function stateLabel(task: Pick<TaskView, 'ready' | 'result' | 'phase'>): string {
+  const phase = task.phase ? (phaseById(task.phase)?.short ?? task.phase) : null
+  if (task.ready) return `${phase ?? 'phase'} ready`
+  if (task.result) return task.result.kind === 'pr' ? 'PR' : 'design doc'
+  return phase ?? 'not started'
+}
+
+export function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`
+}
+
+/** A star's line: "3 worktrees · 1 ready". */
+export function countLabel(project: Pick<ProjectView, 'tasks' | 'ready'>): string {
+  const n = plural(project.tasks.length, 'worktree')
+  return project.ready ? `${n} · ${project.ready} ready` : n
+}
+
+export type SliceState = 'ready' | 'written' | 'missing'
+export type PhaseSlice = { id: string; title: string; short: string; state: SliceState; docs: string[] }
+
+/** The task's workflow as pie slices: a phase is written up to the furthest done one, or when its
+ *  document exists; the furthest done phase is the ready one when the task is ready. */
+export function phaseSlices(task: Pick<TaskView, 'workflow' | 'phase' | 'ready' | 'docs' | 'taskDir'>): PhaseSlice[] {
+  const workflow = findWorkflow(task.workflow)
+  const status = taskProgress(task)
+  const reached = task.phase ? workflow.phases.indexOf(task.phase) : -1
+  return status.phases.map((phase, i) => {
+    const written = i <= reached || phase.docs.length > 0
+    const state: SliceState = task.ready && phase.id === task.phase ? 'ready' : written ? 'written' : 'missing'
+    const def = phaseById(phase.id)
+    return { id: phase.id, title: phase.title, short: def?.short ?? phase.id, state, docs: phase.docs }
+  })
+}
+
+/** Documents of the task that belong to no phase of its workflow, such as the request. */
+export function otherDocs(task: Pick<TaskView, 'workflow' | 'docs' | 'taskDir'>): string[] {
+  return taskProgress(task).others
+}
+
+/** The task's documents by phase. RPI Runner sends EGM's design doc (docs/designs/<task>.md) under
+ *  its file name; in a workflow with a design phase it belongs to that phase, as in RPI Runner. */
+function taskProgress(task: Pick<TaskView, 'workflow' | 'docs' | 'taskDir'>) {
+  const workflow = findWorkflow(task.workflow)
+  const design = designPath(task.taskDir).split('/').pop() ?? ''
+  if (!task.docs.includes(design) || !workflow.phases.some((id) => phaseById(id)?.design)) return progress(workflow, task.docs, {})
+  return progress(
+    workflow,
+    task.docs.filter((name) => name !== design),
+    {},
+    design,
+  )
+}
+
+/** The document a link to the galaxy names: `#/tasks/<taskId>/docs/<name>`, as an EGM task's
+ *  result link; null for any other hash. */
+export function docFromHash(hash: string): { taskId: string; doc: string } | null {
+  const match = /^#\/tasks\/([^/]+)\/docs\/([^/]+)$/.exec(hash)
+  if (!match) return null
+  try {
+    return { taskId: decodeURIComponent(match[1]!), doc: decodeURIComponent(match[2]!) }
+  } catch {
+    return null
+  }
+}

@@ -1,0 +1,92 @@
+# RPI Galaxy
+
+A website that shows the team's RPI work as a 3D galaxy. Each project with active worktrees is a
+star, each worktree with RPI documents is a planet, and a planet glows yellow when its document is
+ready for review. The lead opens the document rendered, comments on paragraphs and presses **Send
+review**; RPI Runner hands the comments to a new iterate chat in that worktree, and the revised
+document comes back with the comments resolved.
+
+```text
+RPI Runner (each Orca) ── API key ──▶ galaxy server ──▶ S3 (SeaweedFS on this machine)
+lead's browser ─────────────────────▶   ├── website + API on :8787
+                                        └── checks keys, never deletes
+```
+
+- `server/`: the API and keys CLI (Node, Hono, AWS S3 SDK); it serves the built website.
+- `web/`: the website (Vite, Three.js, Preact with signals).
+- The API contract is `../plugin/src/galaxy-protocol.ts`, shared with RPI Runner.
+
+## Run the demo
+
+You need Docker and Node 22.12 or later. From `galaxy/`:
+
+```sh
+npm install
+docker compose up -d                        # local S3 (:9000, console :9001) and the server (:8787)
+npm run keys -- create --name <your-name>   # prints the API key once; copy it
+```
+
+The local S3 is [SeaweedFS](https://github.com/seaweedfs/seaweedfs) in its all-in-one `mini` mode,
+because MinIO no longer publishes Docker images. Its admin UI, which can browse the bucket, is at
+<http://localhost:9001> (no login). The S3 credentials are `minioadmin` / `minioadmin`. SeaweedFS
+creates the `rpi-artifacts` bucket on start, and so does the server.
+
+Then in Orca:
+
+1. Settings → Plugins → RPI Runner: switch on **Sync to galaxy server** and set **Galaxy server
+   URL** to `http://localhost:8787`.
+2. Open the RPI Runner panel's **Galaxy** tab, paste the key and press **Connect**. It shows
+   "Connected as <your-name>".
+3. Open <http://localhost:8787>. Every worktree with a task directory appears within 15 s.
+
+To try the review loop without clicking, send a review from the command line. The task id is in
+the S3 console (`tasks/<id>/`) or in `GET /api/galaxy`:
+
+```sh
+npm run demo-review -- <taskId> [doc] [--url http://localhost:8787]
+```
+
+It comments on the document's title and first paragraph and sends the review, as the website
+does. Without `doc` it takes the task's newest numbered document.
+
+Other key commands: `npm run keys -- list` and `npm run keys -- revoke <name|keyId>`. A revoked
+key stops working within 15 s.
+
+## Develop
+
+```sh
+docker compose up -d s3   # only S3
+npm run dev               # server on :8787 (tsx watch), website on :5173 (Vite)
+npm test                  # server and website tests (Vitest)
+npm run typecheck
+npm run build             # web/dist, which the server serves
+```
+
+The dev website proxies `/api` to the server. The server reads `S3_ENDPOINT`, `S3_BUCKET`,
+`S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and `PORT`; the defaults reach the local S3 above.
+Any S3 works; set `S3_CONDITIONAL_WRITES=false` if yours ignores `If-None-Match`.
+
+## What S3 holds
+
+```text
+rpi-artifacts/
+├── tasks/<taskId>/
+│   ├── task.json                       owner, project, worktree, phase, ready, result, createdAt, closedAt
+│   ├── docs/<name>.md                  the latest version from the worktree
+│   └── comments/<doc>/
+│       ├── <time>-<commentId>.json     a paragraph comment
+│       ├── <time>-review-<id>.json     Send review
+│       └── <commentId>.delivered | .resolved
+└── keys/<keyId>.json                   name and SHA-256 of the key; revoked → keys/<keyId>.revoked
+```
+
+Nothing is ever deleted. Documents and `task.json` of an open task are overwritten with the latest
+version; comments, markers and keys are only added. Removing a worktree sets `closedAt`, after which
+the server refuses any write to that task. Closed tasks stay in the bucket as an archive; the website
+shows open tasks only.
+
+## Switch off
+
+- In Orca, switch off **Sync to galaxy server**: RPI Runner stops at once and sends nothing more.
+- Stop the server and the local S3 with `docker compose down`. The data stays in the `seaweedfs-data` volume;
+  `docker compose down -v` removes it.

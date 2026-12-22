@@ -1,6 +1,6 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses.
 import { assert, hostError, mockHost, mount, test } from 'orca/testing'
-import type { RunnerState } from './protocol'
+import type { GalaxyStatus, RunnerState } from './protocol'
 import * as panel from './panel'
 
 const STATE: RunnerState = {
@@ -25,7 +25,8 @@ const STATE: RunnerState = {
     title: 'Research',
     prompt: '/rpi research .agents/artifacts/retries; flow: research only',
     needsTask: false
-  }
+  },
+  galaxy: true
 }
 
 test('draws a tab bar and shows each tab', async () => {
@@ -205,5 +206,95 @@ test('asks for the task before the first phase', async () => {
 
   await view.type({ label: 'Task' }, '', { submit: true })
   assert.deepEqual(sent, { task: 'Retry failed jobs' })
+  await view.unmount()
+})
+
+test('the Galaxy tab saves the URL and key and shows who the server took them for', async () => {
+  const off: GalaxyStatus = { enabled: false, switchedOn: true, hasKey: false, url: '', owner: null, error: null, log: [] }
+  const connected: unknown[] = []
+  const host = mockHost({
+    requests: {
+      'runner.state': () => STATE,
+      'galaxy.status': () => off,
+      'galaxy.connect': (input) => {
+        connected.push(input)
+        return { ...off, enabled: true, hasKey: true, url: input.url, owner: 'tom' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.select({ label: 'Runner' }, 'galaxy')
+  assert.ok(view.find({ text: 'Enter the server URL and API key to start syncing.' }))
+  await view.type({ label: 'Server URL' }, 'http://localhost:8787')
+  await view.type({ label: 'API key' }, 'rpi_live_7Hq')
+  await view.press({ text: 'Connect' })
+  assert.deepEqual(connected, [{ url: 'http://localhost:8787', key: 'rpi_live_7Hq' }])
+  assert.ok(view.find({ text: 'Connected as tom' }))
+  // The key is not kept in the panel once saved.
+  assert.equal(view.valueOf({ label: 'API key' }), '')
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('the Galaxy tab says when sync is off and shows a server error', async () => {
+  const status: GalaxyStatus = { enabled: false, switchedOn: false, hasKey: true, url: 'http://localhost:8787', owner: null, error: null, log: [] }
+  const view = await mount(panel, { host: mockHost({ requests: { 'runner.state': () => STATE, 'galaxy.status': () => status } }) })
+  await view.select({ label: 'Runner' }, 'galaxy')
+  assert.ok(view.find({ type: 'Callout', text: /Sync is off/ }))
+  assert.equal(view.valueOf({ label: 'Server URL' }), 'http://localhost:8787')
+
+  await view.post('galaxy.changed', { ...status, enabled: true, switchedOn: true, error: 'The server refused the API key: unknown or revoked API key' })
+  assert.ok(view.find({ type: 'Callout', text: /unknown or revoked API key/ }))
+  await view.unmount()
+})
+
+test('the Galaxy tab lists recent sync events, errors counted and repeats folded', async () => {
+  const status: GalaxyStatus = {
+    enabled: true,
+    switchedOn: true,
+    hasKey: true,
+    url: 'http://localhost:8787',
+    owner: null,
+    error: 'Could not reach http://localhost:8787: fetch failed',
+    log: [
+      { at: Date.now(), level: 'error', message: 'Could not reach http://localhost:8787: fetch failed', count: 3 },
+      { at: Date.now() - 60_000, level: 'info', message: 'syncing to http://localhost:8787', count: 1 }
+    ]
+  }
+  const view = await mount(panel, { host: mockHost({ requests: { 'runner.state': () => STATE, 'galaxy.status': () => status } }) })
+  await view.select({ label: 'Runner' }, 'galaxy')
+  await view.toggle({ type: 'Collapsible', label: 'Log (2, 1 error)' })
+  assert.ok(view.find({ text: 'Could not reach http://localhost:8787: fetch failed (×3)' }))
+  assert.ok(view.find({ text: 'syncing to http://localhost:8787' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('the Galaxy tab switches this workspace off the galaxy and says what that means', async () => {
+  const status: GalaxyStatus = { enabled: true, switchedOn: true, hasKey: true, url: 'http://localhost:8787', owner: 'tom', error: null, log: [] }
+  const configured: unknown[] = []
+  const host = mockHost({
+    requests: {
+      'runner.state': () => STATE,
+      'galaxy.status': () => status,
+      'runner.configure': (input) => {
+        configured.push(input)
+        return { ...STATE, galaxy: input.galaxy ?? STATE.galaxy }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.select({ label: 'Runner' }, 'galaxy')
+  assert.equal(view.valueOf({ label: 'Sync this workspace' }), true)
+  assert.ok(view.find({ text: /Switching off closes them there/ }))
+
+  await view.toggle({ label: 'Sync this workspace' })
+  assert.deepEqual(configured, [{ galaxy: false }])
+  assert.equal(view.valueOf({ label: 'Sync this workspace' }), false)
+  assert.ok(view.find({ text: /nothing from this workspace is sent/ }))
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

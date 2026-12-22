@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+# Local MinIO data, if a bind mount is used instead of the named volume
+data/
+minio-data/

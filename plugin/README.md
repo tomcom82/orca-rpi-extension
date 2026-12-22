@@ -72,7 +72,35 @@ Each phase starts as `orca agent launch --surface chat --prompt "/rpi …"`: the
 only start agents in terminals, so the worker runs the `orca` CLI (`orca-ide` on Linux). The agent needs the `rpi` and
 `describe-pr` skills installed. Settings → Plugins → RPI Runner picks the agent (Claude Code, or
 Codex, which gets `$rpi` and `$describe-pr`), chat or terminal, whether to switch to the new chat,
-and the CLI path.
+the CLI path, and the galaxy sync below.
+
+## Galaxy sync
+
+RPI Runner can send every worktree's task documents to a [galaxy server](../galaxy/README.md),
+where a lead sees all worktrees as planets, reads the documents and comments on them. It is off by
+default; while it is off, RPI Runner sends nothing and works as described above.
+
+- **Settings**: **Sync to galaxy server** (the switch) and **Galaxy server URL**
+  (`http://localhost:8787` for the local demo).
+- **Galaxy tab** in the panel: paste the API key from `npm run keys -- create --name <you>` and
+  press **Connect**. The key goes to Orca's secret storage (the OS keychain), not to the settings.
+  The tab shows "Connected as <you>" or the server's error, and a log of recent sync events.
+- **Per workspace**: **Sync this workspace** in the Galaxy tab, on by default. Switching it off
+  closes the workspace's tasks on the galaxy and sends nothing more from it; switching it on again
+  sends its tasks as new planets (closed tasks stay closed, as an archive).
+- **What it sends**, every 15 s and when an agent finishes: for each worktree except a project's
+  main checkout, the top-level `.md` files of each task directory (and EGM's design doc), plus the
+  task's project, worktree, branch, workflow, furthest phase, whether it is ready for review, and
+  its result. Only changed documents are sent. A task is ready when its phase needs your sign-off
+  and its agent reported done (or the document went 30 s unchanged). Once the PR phase has started,
+  the result is the pull request `gh pr view` finds in the worktree (needs `gh` logged in); before
+  that, an EGM task whose implement phase has started links its design doc on the galaxy. Removing a worktree closes its task on the server.
+- **Reviews come back** as an iterate chat: every 10 s RPI Runner asks the server for sent reviews
+  of its tasks. It writes the comments to `<task dir>/reviews/<doc>-<id>.md`, waits until no agent
+  in that worktree is working, then starts a new chat with `/rpi iterate the <phase> <task dir>;
+  apply the review in <file>`. When that chat finishes with the document changed, the revision is
+  sent and the comments show resolved. Review files are never sent back.
+- **Switch off**: turn off **Sync to galaxy server**. The sync stops at once: no timers, no requests.
 
 ## Adding a workflow
 
