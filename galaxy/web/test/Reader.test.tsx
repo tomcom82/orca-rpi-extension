@@ -5,11 +5,13 @@ import type { Comment } from '@protocol'
 import { openDoc } from '../src/api'
 import { applyEvent, openReader, pendingLine, reader, setGalaxy, setReaderComments, setReaderText, tasks, view } from '../src/state'
 import { CommentList } from '../src/ui/CommentList'
-import { countBySection, Reader, tocEntries } from '../src/ui/Reader'
+import { activeSection, countBySection, Reader, readingEdge, scrollTopFor, sectionOf, sectionStarts, tocEntries } from '../src/ui/Reader'
 import { reset, task } from './fixtures'
 
 const DOC = '04-prd-x.md'
 const TEXT = ['# PRD', '', '## Problem', '', 'A team runs agents.', '', '- Stars are projects.', ''].join('\n')
+/** Three sections: PRD with Problem right under it (lines 1–5), Goals (7–9) and Out of scope (11–13). */
+const SECTIONS = ['# PRD', '', '## Problem', '', 'A team runs agents.', '', '## Goals', '', 'See every task.', '', '### Out of scope', '', 'Editing.', ''].join('\n')
 
 let root: HTMLElement
 let requests: { url: string; method: string; body: unknown }[] = []
@@ -84,12 +86,41 @@ function mount() {
 }
 
 /** Opens the reader on the PRD with its text loaded, as openDoc does. */
-function open(comments: Comment[] = []) {
+function open(comments: Comment[] = [], text = TEXT) {
   openReader('a', DOC)
-  setReaderText('a', DOC, TEXT)
+  setReaderText('a', DOC, text)
   setReaderComments('a', DOC, comments)
   mount()
 }
+
+/**
+ * Opens SECTIONS in a reader 600 high over a document of 2000, its sections starting at 80, 900 and
+ * 1600: jsdom lays nothing out, so the sizes and the headings' places are stood in. There is 1400 to
+ * scroll, so the last heading stops 200 short of the top: over the last 600 the reading edge slides
+ * down by those 200. A section holds on to 200, a third of the reader.
+ */
+function openSections(): HTMLElement {
+  open([], SECTIONS)
+  const scroller = root.querySelector('#reader') as HTMLElement
+  Object.defineProperty(scroller, 'clientHeight', { value: 600, configurable: true })
+  Object.defineProperty(scroller, 'scrollHeight', { value: 2000, configurable: true })
+  for (const [line, top] of [[1, 80], [7, 900], [11, 1600]] as const) {
+    block(line).getBoundingClientRect = () => ({ top: top - scroller.scrollTop }) as DOMRect
+  }
+  scrollReader(scroller, 0)
+  return scroller
+}
+
+function scrollReader(scroller: HTMLElement, top: number) {
+  scroller.scrollTop = top
+  act(() => {
+    scroller.dispatchEvent(new Event('scroll'))
+  })
+}
+
+/** The lines of the blocks, and of the contents' entries, marked as the active section. */
+const activeBlocks = () => [...root.querySelectorAll('.blk.active')].map((b) => Number(b.getAttribute('data-blk')))
+const activeEntries = () => [...root.querySelectorAll('.tocitem.active')].map((a) => Number(a.getAttribute('data-toc')))
 
 const block = (line: number) => root.querySelector(`[data-blk="${line}"]`) as HTMLElement
 const textarea = () => root.querySelector('.cbox textarea') as HTMLTextAreaElement | null
@@ -114,12 +145,33 @@ describe('table of contents', () => {
     expect(root.querySelector('#reader')!.classList.contains('has-toc')).toBe(true)
   })
 
-  it('scrolls to the heading on click', () => {
-    open()
+  it('a press scrolls to where its section is the active one', () => {
+    const scroller = openSections()
     const scroll = vi.fn()
-    block(3).scrollIntoView = scroll
+    scroller.scrollTo = scroll
+    const press = (line: number) => act(() => (root.querySelector(`.toc [data-toc="${line}"]`) as HTMLElement).click())
+    // Problem opens no section of its own: it shows from PRD, the heading it is right under.
+    press(3)
+    expect(scroll).toHaveBeenLastCalledWith({ top: 80, behavior: 'smooth' })
+    // Goals starts at 900, 100 into the last 600 of scrolling, where the edge has begun to slide:
+    // at 875 it has come down 25, onto the heading.
+    press(7)
+    expect(scroll).toHaveBeenLastCalledWith({ top: 875, behavior: 'smooth' })
+    // Out of scope cannot reach the top: the scroll goes to the end, where the edge is on its heading.
+    press(11)
+    expect(scroll).toHaveBeenLastCalledWith({ top: 1400, behavior: 'smooth' })
+  })
+
+  it('a press scrolls to the heading itself in a document that is one section', () => {
+    open()
+    const scroller = root.querySelector('#reader') as HTMLElement
+    Object.defineProperty(scroller, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(scroller, 'scrollHeight', { value: 2000, configurable: true })
+    block(3).getBoundingClientRect = () => ({ top: 150 }) as DOMRect
+    const scroll = vi.fn()
+    scroller.scrollTo = scroll
     act(() => (root.querySelector('.toc [data-toc="3"]') as HTMLElement).click())
-    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    expect(scroll).toHaveBeenCalledWith({ top: 150, behavior: 'smooth' })
   })
 
   it('is left out for a document with fewer than two headings', () => {
@@ -141,6 +193,209 @@ describe('table of contents', () => {
       [3, 2],
       [9, 2],
     ])
+  })
+})
+
+describe('the section in sight', () => {
+  it('sectionStarts: every listed heading starts a section, but not one right under another', () => {
+    const b = (line: number, tag: string) => ({ line, tag, text: 'x', html: '' })
+    const starts = sectionStarts([b(1, 'p'), b(3, 'h1'), b(5, 'h2'), b(7, 'h3'), b(9, 'p'), b(11, 'h2'), b(13, 'h4'), b(15, 'h3')])
+    // h1, h2 and h3 on lines 3–7 open one section; the h4 is not listed, so it is text of line 11's.
+    expect(starts).toEqual([3, 11, 15])
+    expect([1, 3, 7, 9, 13, 15, 40].map((line) => sectionOf(starts, line))).toEqual([null, 3, 3, 3, 11, 15, 15])
+  })
+
+  // 2000 high in a reader of 600: 1400 to scroll. The last section starts at 1960, 560 past that.
+  const SCROLL = { view: 600, height: 2000, last: 1960 }
+
+  it('readingEdge: the top edge, sliding down over the last screen of scrolling to end on the last heading', () => {
+    expect([0, 500, 800].map((y) => readingEdge(y, SCROLL))).toEqual([0, 500, 800])
+    expect(readingEdge(1100, SCROLL)).toBe(1380)
+    expect(readingEdge(1400, SCROLL)).toBe(1960)
+  })
+
+  it('readingEdge: stays at the top edge when the last heading can reach it, and in a document that fits', () => {
+    expect([800, 1100, 1400].map((y) => readingEdge(y, { ...SCROLL, last: 1400 }))).toEqual([800, 1100, 1400])
+    expect(readingEdge(0, { view: 600, height: 400, last: 300 })).toBe(0)
+  })
+
+  it('readingEdge: with less than a screen to scroll it slides over all of it', () => {
+    // 300 to scroll and the last heading at 700: 400 to come down.
+    expect([0, 150, 300].map((y) => readingEdge(y, { view: 600, height: 900, last: 700 }))).toEqual([0, 350, 700])
+  })
+
+  it('scrollTopFor is readingEdge the other way round, within what there is to scroll', () => {
+    for (const scroll of [SCROLL, { ...SCROLL, last: 1000 }, { view: 600, height: 900, last: 700 }]) {
+      for (let top = 0; top <= scroll.last; top += 50) {
+        expect(readingEdge(scrollTopFor(top, scroll), scroll)).toBeCloseTo(top)
+      }
+    }
+    expect(scrollTopFor(-20, SCROLL)).toBe(0)
+    expect(scrollTopFor(5000, SCROLL)).toBe(1400)
+    // A document that fits has nowhere to go.
+    expect(scrollTopFor(300, { view: 600, height: 400, last: 300 })).toBe(0)
+  })
+
+  it('activeSection: the first until its heading is reached, then the one the edge is in while enough of it is left', () => {
+    // A long section, a short one of 60 and a long one; a section holds on to 200.
+    const tops = [80, 900, 960]
+    const at = (edge: number) => activeSection(tops, edge, 200)
+    expect([0, 80, 500, 700].map(at)).toEqual([0, 0, 0, 0])
+    // Less than 200 of the first is left: the next takes over, though its heading is still below.
+    expect([701, 899, 900].map(at)).toEqual([1, 1, 1])
+    // The one of 60 is hardly more than a heading: it stays until half of it is left, not 200.
+    expect([930, 931, 2000].map(at)).toEqual([1, 2, 2])
+    expect(activeSection([], 0, 200)).toBe(-1)
+  })
+
+  it('activeSection: a section shorter than what a long one holds on to stays until its heading has left', () => {
+    // 150 long: it goes when 40 of it have left at the top, not when 200 or half of it is left.
+    const at = (edge: number) => activeSection([100, 250, 2000], edge, 200)
+    expect([100, 140, 141, 249].map(at)).toEqual([0, 0, 1, 1])
+  })
+
+  // Two short sections near the top and two at the end, the last one SCROLL's.
+  const TOPS = [80, 140, 150, 900, 1900, 1960]
+
+  it('every section has its turn, in order, on the way down the document', () => {
+    const seen: number[] = []
+    for (let y = 0; y <= 1400; y++) {
+      const i = activeSection(TOPS, readingEdge(y, SCROLL), 200)
+      if (seen[seen.length - 1] !== i) seen.push(i)
+    }
+    expect(seen).toEqual([0, 1, 2, 3, 4, 5])
+  })
+
+  it('scrolling to a section makes it the active one, also when the scroll lands a pixel off', () => {
+    for (const [i, top] of TOPS.entries()) {
+      for (const off of [-1, 0, 1]) {
+        const y = Math.max(0, Math.min(1400, Math.round(scrollTopFor(top, SCROLL)) + off))
+        expect(activeSection(TOPS, readingEdge(y, SCROLL), 200)).toBe(i)
+      }
+    }
+  })
+
+  it('marks the blocks of the active section and its headings in the contents, and follows the scroll', () => {
+    const scroller = openSections()
+    // At the top: PRD, with Problem right under it and its text.
+    expect([activeBlocks(), activeEntries()]).toEqual([[1, 3, 5], [1, 3]])
+    scrollReader(scroller, 650)
+    expect(activeBlocks()).toEqual([1, 3, 5])
+    // Less than a third of the reader is left of it: Goals takes over.
+    scrollReader(scroller, 720)
+    expect([activeBlocks(), activeEntries()]).toEqual([[7, 9], [7]])
+    // Near the end the edge is on its way down: 1240 reads off at 1387, with 213 of Goals left, and
+    // 1260 at 1413, with 187. With the edge at the top, Goals would still be there at the end.
+    scrollReader(scroller, 1240)
+    expect(activeBlocks()).toEqual([7, 9])
+    scrollReader(scroller, 1260)
+    expect([activeBlocks(), activeEntries()]).toEqual([[11, 13], [11]])
+    scrollReader(scroller, 1400)
+    expect(activeBlocks()).toEqual([11, 13])
+    scrollReader(scroller, 0)
+    expect(activeBlocks()).toEqual([1, 3, 5])
+  })
+
+  it('follows the window being resized', () => {
+    const scroller = openSections()
+    scrollReader(scroller, 650)
+    expect(activeBlocks()).toEqual([1, 3, 5])
+    // In a reader of 900 there is 1100 to scroll, the last heading stops 500 short of the top, and
+    // the edge is on its way down from 200 on: 650 reads off at 900, on the heading of Goals.
+    Object.defineProperty(scroller, 'clientHeight', { value: 900, configurable: true })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(activeBlocks()).toEqual([7, 9])
+  })
+
+  it('marks nothing in a document that is one section', () => {
+    open()
+    const scroller = root.querySelector('#reader') as HTMLElement
+    scrollReader(scroller, 0)
+    expect([activeBlocks(), activeEntries()]).toEqual([[], []])
+    expect(root.querySelectorAll('.tocitem').length).toBe(2)
+  })
+
+  it('keeps the mark beside a comment marker', () => {
+    openSections()
+    act(() => setReaderComments('a', DOC, [comment('c1', 5, 'sent')]))
+    expect(block(5).className).toBe('blk has active')
+  })
+})
+
+describe('widening the columns', () => {
+  const KEY = 'galaxy.reader.widths'
+  beforeEach(() => localStorage.clear())
+  afterEach(() => localStorage.clear())
+
+  const scroller = () => root.querySelector('#reader') as HTMLElement
+  const vars = () => ({ toc: scroller().style.getPropertyValue('--toc-w'), doc: scroller().style.getPropertyValue('--doc-w') })
+  const grip = (where: '.toc' | '.doc') => root.querySelector(`${where} > .grip`) as HTMLElement
+
+  /** Drags a grip to `x` from the reader's left edge, in a reader 1200 wide. */
+  function drag(handle: HTMLElement, x: number) {
+    Object.defineProperty(scroller(), 'clientWidth', { value: 1200, configurable: true })
+    scroller().getBoundingClientRect = () => ({ left: 0, top: 0 }) as DOMRect
+    act(() => {
+      handle.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: x - 40 }))
+    })
+    act(() => {
+      handle.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x }))
+    })
+  }
+  function letGo(handle: HTMLElement) {
+    act(() => {
+      handle.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+    })
+  }
+
+  it('opens with the default widths, or the ones saved', () => {
+    open([], SECTIONS)
+    expect(vars()).toEqual({ toc: '240px', doc: '860px' })
+    render(null, root)
+    localStorage.setItem(KEY, JSON.stringify({ toc: 300, doc: 1100 }))
+    open([], SECTIONS)
+    expect(vars()).toEqual({ toc: '300px', doc: '1100px' })
+  })
+
+  it('widens the contents and the document by dragging, and saves on letting go', () => {
+    open([], SECTIONS)
+    drag(grip('.toc'), 336)
+    expect(vars().toc).toBe('320px')
+    expect(localStorage.getItem(KEY)).toBeNull()
+    letGo(grip('.toc'))
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ toc: 320, doc: 860 })
+
+    // The contents now keep 16 + 320 + 14 = 350; centred, a document to 1100 would start at 150.
+    drag(grip('.doc'), 1100)
+    letGo(grip('.doc'))
+    expect(vars().doc).toBe('750px')
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ toc: 320, doc: 750 })
+  })
+
+  it('puts a column back to its default on a double-click', () => {
+    localStorage.setItem(KEY, JSON.stringify({ toc: 300, doc: 1100 }))
+    open([], SECTIONS)
+    act(() => {
+      grip('.doc').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    expect(vars()).toEqual({ toc: '300px', doc: '860px' })
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ toc: 300, doc: 860 })
+  })
+
+  it('drops the contents in a reader too narrow for them beside the document', () => {
+    open([], SECTIONS)
+    Object.defineProperty(scroller(), 'clientWidth', { value: 800, configurable: true })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(scroller().classList.contains('narrow')).toBe(true)
+    Object.defineProperty(scroller(), 'clientWidth', { value: 1200, configurable: true })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(scroller().classList.contains('narrow')).toBe(false)
   })
 })
 
