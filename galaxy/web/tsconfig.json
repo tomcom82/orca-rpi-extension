@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
+    // plugin/src/workflows.ts (shared with RPI Runner) is written without this flag.
+    "noUncheckedIndexedAccess": false,
+    "paths": {
+      "@protocol": ["../../plugin/src/galaxy-protocol.ts"],
+      "@workflows": ["../../plugin/src/workflows.ts"]
+    }
+  },
+  "include": ["src", "test", "vite.config.ts"]
+}

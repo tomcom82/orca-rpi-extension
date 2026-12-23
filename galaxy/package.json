@@ -1,0 +1,26 @@
+{
+  "name": "galaxy",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p scripts",
+    "build": "npm run build --workspaces --if-present",
+    "dev": "concurrently --kill-others-on-fail --names server,web --prefix-colors cyan,magenta \"npm run dev -w server\" \"npm run dev -w web\"",
+    "keys": "npm run keys -w server --",
+    "demo-review": "tsx scripts/demo-review.ts"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "concurrently": "^10.1.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

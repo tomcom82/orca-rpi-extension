@@ -86,6 +86,23 @@ test('finds the task directory and the next phase', async () => {
   await worker.deactivate()
 })
 
+test('implement counts as done once the outline marks every phase ✅, so the PR is next', async () => {
+  const dir = join(root, '.agents/artifacts/feature-retries')
+  await doc('03-research-retries.md')
+  await doc('04-design-discussion-retries.md')
+  const outline = (second: string) =>
+    writeFile(join(dir, '05-structure-outline-retries.md'), `# Outline\n\n## ✅ Phase 1: Store\n\n${second}\n`)
+
+  // Implemented in a chat, but phase 2 still waits for its manual checks.
+  await outline('## Phase 2: Website')
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  assert.equal((await worker.request('runner.state')).next?.phase, 'implement')
+
+  await outline('## ✅ Phase 2: Website')
+  assert.equal((await worker.request('runner.state')).next?.phase, 'pr')
+  await worker.deactivate()
+})
+
 test('also finds older HumanLayer task directories', async () => {
   await rm(join(root, '.agents/artifacts/feature-retries'), { recursive: true })
   await mkdir(join(root, '.agents/artifacts/newer'), { recursive: true })
@@ -144,6 +161,22 @@ test('starts the next phase as a chat in the workspace', async () => {
     state.phases.map((p) => p.id),
     ['research-questions', 'research', 'prd', 'tdd', 'structure-outline', 'implement', 'pr']
   )
+  await worker.deactivate()
+})
+
+test('a second start while one is launching is refused: one chat, not two', async () => {
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  await worker.request('runner.configure', { workflowId: 'prd' })
+  // A double click: both requests arrive before the first launch returns.
+  const [first, second] = await Promise.allSettled([worker.request('runner.start', {}), worker.request('runner.start', {})])
+  assert.equal(first.status, 'fulfilled')
+  assert.equal(second.status, 'rejected')
+  assert.match(String((second as PromiseRejectedResult).reason), /already starting/)
+  assert.equal(launches.length, 1)
+
+  // Once it has started, the next press works again.
+  await worker.request('runner.start', {})
+  assert.equal(launches.length, 2)
   await worker.deactivate()
 })
 

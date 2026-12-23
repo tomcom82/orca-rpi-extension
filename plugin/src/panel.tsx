@@ -9,6 +9,7 @@ import {
   Collapsible,
   EmptyState,
   IconButton,
+  Input,
   Link,
   List,
   ListItem,
@@ -27,12 +28,12 @@ import {
   type PanelContext,
   type Tone
 } from 'orca'
-import type { RunnerConfig, RunnerState } from './protocol'
+import type { GalaxyLogEntry, GalaxyStatus, RunnerConfig, RunnerState } from './protocol'
 import type { PhaseStatus } from './workflows'
 
 const NEW_TASK = '__new__'
 
-type TabId = 'graph' | 'artifacts' | 'workspace' | 'auto'
+type TabId = 'graph' | 'artifacts' | 'workspace' | 'auto' | 'galaxy'
 
 /** What the worker last reported; null until it answers. */
 const state = atom<RunnerState | null>(null)
@@ -42,6 +43,12 @@ const busy = atom(false)
 const error = atom<string | null>(null)
 const notice = atom<string | null>(null)
 const tab = atom<TabId>('graph')
+/** The galaxy sync's status; null until the Galaxy tab first asks. */
+const galaxy = atom<GalaxyStatus | null>(null)
+/** The server URL being typed; null shows the saved one. */
+const galaxyUrl = atom<string | null>(null)
+/** The API key being typed; never shown back once saved. */
+const galaxyKey = atom('')
 
 const TONES: Record<PhaseStatus, Tone> = {
   done: 'success',
@@ -82,6 +89,8 @@ async function open(file: string): Promise<void> {
 const configure = (config: RunnerConfig) => run(() => plugin.request('runner.configure', config))
 
 async function start(): Promise<void> {
+  // Already starting: a double click or ⌘+Enter would launch a second chat.
+  if (read(busy)) return
   const s = read(state)
   const task = read(draft)
   // ⌘+Enter in an empty task box has nothing to start with.
@@ -99,8 +108,39 @@ async function start(): Promise<void> {
   })
 }
 
+async function loadGalaxy(): Promise<void> {
+  try {
+    set(galaxy, await plugin.request('galaxy.status'))
+  } catch (e) {
+    set(error, (e as Error).message)
+  }
+}
+
+/** Saves the URL and key; the worker answers once it has synced, so "Connected as" shows. */
+async function connect(): Promise<void> {
+  const g = read(galaxy)
+  set(busy, true)
+  set(error, null)
+  try {
+    const url = read(galaxyUrl) ?? g?.url ?? ''
+    set(galaxy, await plugin.request('galaxy.connect', { url, key: read(galaxyKey) }, { timeoutMs: 120_000 }))
+    set(galaxyKey, '')
+    set(galaxyUrl, null)
+  } catch (e) {
+    set(error, (e as Error).message)
+  } finally {
+    set(busy, false)
+  }
+}
+
+function selectTab(value: TabId): void {
+  set(tab, value)
+  if (value === 'galaxy') void loadGalaxy()
+}
+
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('runner.changed', (payload) => set(state, payload)))
+  ctx.subscriptions.push(plugin.on('galaxy.changed', (payload) => set(galaxy, payload)))
   void run(() => plugin.request('runner.state'))
 }
 
@@ -248,6 +288,98 @@ function AutoAdvanceTab({ s }: { s: RunnerState }) {
   )
 }
 
+/** The galaxy server connection: URL, API key, and whom the server took the key for; and whether
+ *  the focused workspace takes part. */
+function GalaxyTab({ s }: { s: RunnerState }) {
+  const g = read(galaxy)
+  if (!g) return <Text muted>Loading…</Text>
+  return (
+    <Stack gap="md">
+      <Stack gap="xs">
+        <Switch
+          label="Sync this workspace"
+          checked={s.galaxy}
+          disabled={read(busy)}
+          onChange={(on) => configure({ galaxy: on })}
+        />
+        <Text muted size="xs">
+          {s.galaxy
+            ? g.switchedOn
+              ? 'Its tasks show as planets on the galaxy. Switching off closes them there.'
+              : 'Takes part once "Sync to galaxy server" is on.'
+            : 'Kept off the galaxy: nothing from this workspace is sent. Switching on sends its tasks as new planets.'}
+        </Text>
+      </Stack>
+      <Input
+        label="Server URL"
+        placeholder="http://localhost:8787"
+        value={read(galaxyUrl) ?? g.url}
+        onChange={(value) => set(galaxyUrl, value)}
+      />
+      <Input
+        label="API key"
+        type="password"
+        placeholder={g.hasKey ? 'Saved; type a new one to replace it' : 'rpi_…'}
+        value={read(galaxyKey)}
+        onChange={(value) => set(galaxyKey, value)}
+        onSubmit={connect}
+      />
+      <Button icon="cloud" tone="accent" disabled={read(busy)} onPress={connect}>
+        Connect
+      </Button>
+      {!g.switchedOn ? (
+        <Callout tone="neutral" icon="info" title="Sync is off">
+          Turn on "Sync to galaxy server" in RPI Runner's settings to send this machine's task documents.
+        </Callout>
+      ) : g.error ? (
+        <Callout tone="danger" icon="error" title="Galaxy server">
+          {g.error}
+        </Callout>
+      ) : g.enabled && g.owner ? (
+        <Badge tone="success">{`Connected as ${g.owner}`}</Badge>
+      ) : g.enabled ? (
+        <Text muted size="xs">
+          Syncing; the server names the key's owner once a task with documents is sent.
+        </Text>
+      ) : (
+        <Text muted size="xs">
+          Enter the server URL and API key to start syncing.
+        </Text>
+      )}
+      <GalaxyLog entries={g.log ?? []} />
+    </Stack>
+  )
+}
+
+/** The last sync events, newest first: errors first catch the eye, repeats show as ×n. */
+function GalaxyLog({ entries }: { entries: GalaxyLogEntry[] }) {
+  const errors = entries.filter((e) => e.level === 'error').length
+  const title = `Log (${entries.length}${errors ? `, ${errors} ${errors === 1 ? 'error' : 'errors'}` : ''})`
+  return (
+    <Collapsible title={title}>
+      {entries.length ? (
+        <Stack gap="xs">
+          {entries.map((e, i) => (
+            <Row key={`${e.at}-${i}`} gap="xs" align="start">
+              <Badge tone={e.level === 'error' ? 'danger' : 'neutral'}>{e.level}</Badge>
+              <Stack gap="none">
+                <Text size="xs">{e.count > 1 ? `${e.message} (×${e.count})` : e.message}</Text>
+                <Text muted size="xs">
+                  <RelativeTime at={e.at} />
+                </Text>
+              </Stack>
+            </Row>
+          ))}
+        </Stack>
+      ) : (
+        <Text muted size="xs">
+          Nothing yet. Starting, stopping and every failure talking to the server show here.
+        </Text>
+      )}
+    </Collapsible>
+  )
+}
+
 export default function Panel() {
   const s = read(state)
   const err = read(error)
@@ -285,7 +417,7 @@ export default function Panel() {
         />
       </Row>
 
-      <Tabs label="Runner" value={read(tab)} onChange={(value) => set(tab, value as TabId)}>
+      <Tabs label="Runner" value={read(tab)} onChange={(value) => selectTab(value as TabId)}>
         <Tab value="graph" label="Graph" icon="branch">
           <PhaseCards s={s} missingTask={missingTask} />
         </Tab>
@@ -297,6 +429,9 @@ export default function Panel() {
         </Tab>
         <Tab value="auto" label="Auto-advance" icon="play">
           <AutoAdvanceTab s={s} />
+        </Tab>
+        <Tab value="galaxy" label="Galaxy" icon="globe">
+          <GalaxyTab s={s} />
         </Tab>
       </Tabs>
 

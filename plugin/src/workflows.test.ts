@@ -1,5 +1,17 @@
 import { assert, test } from 'orca/testing'
-import { classify, describeFlow, designPath, findWorkflow, phaseById, progress, taskSlug, workflowsFor } from './workflows'
+import {
+  classify,
+  describeFlow,
+  designPath,
+  findWorkflow,
+  outlineFinished,
+  phaseById,
+  progress,
+  QUIET_MS,
+  readyPhase,
+  taskSlug,
+  workflowsFor
+} from './workflows'
 
 const rpi = findWorkflow('rpi')
 const egm = findWorkflow('egm')
@@ -167,4 +179,45 @@ test('EGM prompts pin its files to the task directory and name the design doc', 
     phaseById('egm-implement')!.prompt(ctx),
     'Implement docs/designs/egm-workflow.md following its Detailed Implementation Plan; touch only its Target Files.'
   )
+})
+
+test('a phase that needs sign-off is ready once its agent is done', () => {
+  const prd = findWorkflow('prd')
+  const status = progress(prd, ['02-research-a.md', '04-prd-a.md'], {})
+  // Agent done after the PRD's last change.
+  assert.equal(readyPhase(prd, status, 2_000, 1_000, 3_000, false), 'prd')
+  // No done event yet, and the PRD changed a moment ago.
+  assert.equal(readyPhase(prd, status, null, 1_000, 3_000, false), null)
+})
+
+test('research advances on its own, so it is never ready', () => {
+  const prd = findWorkflow('prd')
+  const status = progress(prd, ['01-research-questions-a.md', '02-research-a.md'], {})
+  assert.equal(readyPhase(prd, status, 2_000, 1_000, 1_000 + QUIET_MS, false), null)
+})
+
+test('an edit after the done event waits until the document is quiet', () => {
+  const prd = findWorkflow('prd')
+  const status = progress(prd, ['02-research-a.md', '04-prd-a.md'], {})
+  assert.equal(readyPhase(prd, status, 1_000, 2_000, 2_000 + QUIET_MS - 1, false), null)
+  assert.equal(readyPhase(prd, status, 1_000, 2_000, 2_000 + QUIET_MS, false), 'prd')
+})
+
+test('a started next phase or iterate run clears ready', () => {
+  const prd = findWorkflow('prd')
+  const status = progress(prd, ['02-research-a.md', '04-prd-a.md'], {})
+  assert.equal(readyPhase(prd, status, 2_000, 1_000, 3_000, true), null)
+  // Nothing written yet: nothing to review.
+  assert.equal(readyPhase(prd, progress(prd, [], {}), 2_000, null, 3_000, false), null)
+})
+
+test('an outline is finished once every phase heading carries ✅', () => {
+  const outline = (...headings: string[]) => `# Outline\n\n## Overview\n\n${headings.map((h) => `${h}\n\nSteps.\n`).join('\n')}`
+  assert.equal(outlineFinished(outline('## ✅ Phase 1: Server', '## ✅ Phase 2: Website')), true)
+  assert.equal(outlineFinished(outline('##  ✅  Phase 1: Server')), true)
+  // One phase still waits for its manual checks.
+  assert.equal(outlineFinished(outline('## ✅ Phase 1: Server', '## Phase 2: Website')), false)
+  // No phases at all, or a ✅ only in a lower heading or the text, is not finished.
+  assert.equal(outlineFinished('# Outline\n\nNothing yet.\n'), false)
+  assert.equal(outlineFinished(outline('## Phase 1: Server', '### ✅ Phase 1 checks')), false)
 })

@@ -305,3 +305,38 @@ export function progress(
     }))
   }
 }
+
+/** Where a task stands, as `progress` answers it. */
+export type Progress = ReturnType<typeof progress>
+
+/** How long a document must stay unchanged to count as finished without a `done` event. */
+export const QUIET_MS = 30_000
+
+/**
+ * The phase whose result waits for review, or null. That is the furthest done phase when it needs
+ * a sign-off (no auto-advance), its document is finished, meaning the agent reported done after its
+ * last change (`newestDoc`) or it has been unchanged for QUIET_MS, and nothing was started since:
+ * neither the next phase nor an iterate run (`startedSince`).
+ */
+/** Every `## Phase N` heading of a structure outline is marked `## ✅ Phase N`, as the rpi skill
+ *  does once a phase's checks are confirmed. An outline without phase headings is not finished. */
+export function outlineFinished(text: string): boolean {
+  const headings = [...text.matchAll(/^##\s+(✅\s*)?Phase\s+\d+\b/gmu)]
+  return headings.length > 0 && headings.every((m) => m[1] !== undefined)
+}
+
+export function readyPhase(
+  wf: Workflow,
+  status: Progress,
+  agentDoneAt: number | null,
+  newestDoc: number | null,
+  now: number,
+  startedSince: boolean
+): string | null {
+  if (startedSince || newestDoc === null) return null
+  const done = status.phases.filter((p) => p.status === 'done' && wf.phases.includes(p.id))
+  const furthest = done[done.length - 1]
+  if (!furthest || phaseById(furthest.id)?.autoAdvance) return null
+  const finished = (agentDoneAt ?? -Infinity) >= newestDoc || now - newestDoc >= QUIET_MS
+  return finished ? furthest.id : null
+}

@@ -1,0 +1,15 @@
+# The build context is the repository root; send only what the image needs.
+*
+!galaxy/package.json
+!galaxy/package-lock.json
+!galaxy/tsconfig.base.json
+!galaxy/server/package.json
+!galaxy/server/tsconfig.json
+!galaxy/server/src
+!galaxy/web/package.json
+!galaxy/web/index.html
+!galaxy/web/vite.config.ts
+!galaxy/web/tsconfig.json
+!galaxy/web/src
+!plugin/src/galaxy-protocol.ts
+!plugin/src/workflows.ts

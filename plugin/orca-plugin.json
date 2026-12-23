@@ -2,10 +2,10 @@
   "manifestVersion": 2,
   "id": "rpi-runner",
   "name": "RPI Runner",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pick a workflow such as RPI and start its next phase in a new agent chat with one press, or let it advance on its own.",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.259"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -45,7 +45,9 @@
     ],
     "events": [
       { "on": "workspace.changed" },
-      { "on": "agent.status.changed" }
+      { "on": "agent.status.changed" },
+      { "on": "workspace.created" },
+      { "on": "workspace.removed" }
     ],
     "settings": [
       {
@@ -78,6 +80,20 @@
         "type": "string",
         "default": "",
         "placeholder": "/Applications/Orca.app/Contents/Resources/bin/orca"
+      },
+      {
+        "key": "galaxySync",
+        "title": "Sync to galaxy server",
+        "description": "Send every worktree's task documents to the galaxy server. Enter the API key on the RPI Runner panel's Galaxy tab.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "galaxyUrl",
+        "title": "Galaxy server URL",
+        "type": "string",
+        "default": "",
+        "placeholder": "http://localhost:8787"
       }
     ]
   },
@@ -87,6 +103,7 @@
     { "kind": "agent:read" },
     { "kind": "storage:own" },
     { "kind": "settings:own" },
-    { "kind": "notifications:show" }
+    { "kind": "notifications:show" },
+    { "kind": "secrets:own" }
   ]
 }
