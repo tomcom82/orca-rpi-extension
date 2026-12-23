@@ -36,6 +36,23 @@ claude plugin marketplace add google/elephant-goldfish-model
 claude plugin install egm@egm
 ```
 
+## Install a specific version
+
+Each release is a tag (`v0.2.0`, `v0.1.1`, …). The plugin lives in `plugin/`, which Orca cannot
+install straight from a Git URL, so clone the tag and install the folder:
+
+```sh
+git clone --branch v0.1.1 --depth 1 https://github.com/tomcom82/orca-rpi-extension
+orca plugin install ./orca-rpi-extension/plugin
+```
+
+Orca lists what the plugin may access and asks you to approve it before anything is installed.
+
+| Tag | What it is |
+| --- | --- |
+| `v0.1.1` | RPI Runner without the galaxy sync; Orca 1.4.248 or later |
+| `v0.2.0` | Adds the galaxy sync (see below); Orca 1.4.259 or later |
+
 ## How it decides the next phase
 
 The worker reads `<workspace>/.agents/artifacts/<task>/` and `<workspace>/.humanlayer/tasks/<task>/`
