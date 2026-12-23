@@ -23,14 +23,14 @@ export const view = signal<View>({ mode: 'galaxy' })
 /** Flyby: the camera flies past every star in first person, ending in the last one's system.
  *  The header button toggles it; the scene flies, and sets it back to false when it lands. */
 export const flyby = signal(false)
-/** While flying: the stage (boarding in the carrier, seated with the launch countdown, launching,
- *  flying), the star being flown to, and how many there are. */
+/** While flying: the stage (approaching the orb ship, aligned with its port, launching through it,
+ *  flying; then at the last star arriving, panning round the orb, and its jump), the star being
+ *  flown to, and how many there are. */
 export const flybyStatus = signal<{
-  stage: 'boarding' | 'seated' | 'launch' | 'flying'
+  stage: 'approach' | 'aligned' | 'launch' | 'flying' | 'arrive' | 'pan' | 'jump'
   name: string
   index: number
   total: number
-  countdown: number | null
 } | null>(null)
 export const connection = signal<Connection>('connecting')
 export const projects = computed(() => groupOpenTasksByProject(tasks.value))

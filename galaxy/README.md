@@ -52,22 +52,25 @@ npm run demo-review -- <taskId> [doc] [--url http://localhost:8787]
 ```
 
 It comments on the document's title and first paragraph and sends the review, as the website
-does.
+does. Without `doc` it takes the task's newest numbered document.
 
-**✈ Flyby** (top right) starts in a carrier's hangar: you board a shuttle, the bay doors open, and
-it launches. It then flies past every star in first person at one constant speed, in the side
-panel's order, and lands in the last one's system. Press it again or Escape to stop.
+**✈ Flyby** (top right) starts beside an orb ship that mirrors the galaxy in its hull: the camera
+sweeps round it, the rings of its port come on, and it launches through the orb's heart. It then
+flies one orbit past every star in first person, at one constant speed. At the last star the orb
+comes back into the picture: the camera, which rode at its nose, peels off and pans round it, the
+orb jumps away in a streak of light, and the camera lands in that star's system. Press the button
+again or Escape to stop.
+
+What is brighter than white glows: the galaxy's core, the suns and their flares, a supernova, the
+orb's rings. The scene is drawn into a buffer that holds more than white, then bloomed, and its
+brightest parts roll off towards white instead of clipping (`web/src/scene/post.ts`). A GPU
+without such buffers shows the scene as before, without the glow.
 
 A planet's side panel also has **Start <next phase>**: RPI Runner in that worktree starts the phase
-within about 10 s, as its own Start button would, or the panel says why it did not. Without `doc` it takes the task's newest numbered document.
+within about 10 s, as its own Start button would, or the panel says why it did not.
 
 Other key commands: `npm run keys -- list` and `npm run keys -- revoke <name|keyId>`. A revoked
 key stops working within 15 s.
-
-Credits: the Space Shuttle orbiter in the flyby is from [NASA 3D Resources](https://github.com/nasa/NASA-3D-Resources)
-(`Space Shuttle (D)`, with the NASA insignia painted out). Its compressed geometry is read with
-Google's Draco decoder, as shipped with three.js. This project is not affiliated with or endorsed
-by NASA.
 
 ## Develop
 

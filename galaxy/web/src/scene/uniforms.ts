@@ -26,9 +26,9 @@ export function formedAt(form: number, r: number): number {
 /** The rAF clock in seconds, for code that runs outside the frame loop (signal effects). */
 export const now = () => performance.now() / 1000
 
-/** A mockup "r,g,b" colour for our own shaders. They write colours to the screen as they are (no
- *  colour-space conversion), so the values stay sRGB, unlike `new Color('rgb(…)')`, which converts
- *  to linear for Three's built-in materials (sprites). */
+/** A mockup "r,g,b" colour for our own shaders. They write colours as they are, as display values
+ *  (post.ts), so the numbers stay sRGB, unlike `new Color('rgb(…)')`, which converts to light for
+ *  Three's built-in materials (sprites). */
 export function shaderColor(rgb: string): Color {
   const [r, g, b] = rgb.split(',').map((n) => Number(n) / 255)
   return new Color().setRGB(r!, g!, b!, LinearSRGBColorSpace)

@@ -23,6 +23,7 @@ import { ringOf, type ProjectView } from '../state'
 import { SolarFlares } from './flares'
 import { BODIES_ORDER, glowSprite, noise3, starPosition } from './galaxy'
 import { ORBITS, Planet, type Pick3D } from './planet'
+import { display } from './post'
 import billboardVert from './shaders/billboard.vert?raw'
 import bodyVert from './shaders/body.vert?raw'
 import coronaFrag from './shaders/corona.frag?raw'
@@ -135,7 +136,7 @@ export class StarSystem {
     this.group.add(this.flares.group)
 
     this.pulse = new Sprite(
-      new SpriteMaterial({ map: ringTexture(), color: new Color(COLORS.ready), transparent: true, depthWrite: false, blending: AdditiveBlending }),
+      display(new SpriteMaterial({ map: ringTexture(), color: new Color(COLORS.ready), transparent: true, depthWrite: false, blending: AdditiveBlending })),
     )
     this.pulse.scale.setScalar(SUN_RADIUS * 7)
     this.group.add(this.pulse)
@@ -147,7 +148,7 @@ export class StarSystem {
       })
       const line = new LineLoop(
         new BufferGeometry().setFromPoints(points),
-        new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }),
+        display(new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })),
       )
       this.orbits.push(line)
       this.group.add(line)

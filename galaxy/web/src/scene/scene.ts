@@ -3,8 +3,8 @@
 // too: a task in `closing` spirals into its star, a project in `dying` goes supernova. Clicks and
 // finished endings call state actions; the scene never changes state any other way. Pinch and
 // wheel zoom the camera rig (zoom.ts) without touching state. Flyby (flyby.ts) takes the camera
-// past every star in first person; when it lands, or is stopped, the camera glides back into the
-// normal view.
+// past every star in first person and ends on its orb ship jumping away; then, or when it is
+// stopped, the camera glides back into the normal view.
 import { effect } from '@preact/signals'
 import {
   MathUtils,
@@ -37,15 +37,29 @@ import {
   view,
   type ProjectView,
 } from '../state'
-import { Carrier } from './carrier'
-import { currentStar, ellipseRoute, flightProgress, INTRO_SECONDS, introAt, type FlybyRoute } from './flyby'
+import {
+  currentStar,
+  ellipseRoute,
+  flightProgress,
+  INTRO_SECONDS,
+  introAt,
+  OUTRO_SECONDS,
+  outroAt,
+  starLabels,
+  turn,
+  type FlybyRoute,
+} from './flyby'
 import { buildGalaxy, type Galaxy } from './galaxy'
+import { Orb } from './orb'
 import { ORBITS, type Pick3D } from './planet'
+import { HDR_BUFFER, postProcess } from './post'
 import { StarSystem, SUN_RADIUS } from './sun'
 import { Supernova } from './supernova'
-import { FORM_SECONDS, formedAt, now, uForm, uPixelRatio, uPointScale, uTime } from './uniforms'
+import { FORM_SECONDS, formedAt, now, spriteColor, uForm, uPixelRatio, uPointScale, uTime } from './uniforms'
 import { GALAXY_ZOOM, restRig, SYSTEM_ZOOM, wheelFactor, zoomAbout, type ZoomRig } from './zoom'
 
+/** Empty space: almost black, a little blue. */
+const BACKGROUND = 0x03040a
 /** The disc's plane, which a galaxy zoom centres on. */
 const DISC_PLANE = new Plane(new Vector3(0, 1, 0), 0)
 
@@ -56,15 +70,45 @@ type GestureEvent = UIEvent & { scale: number; clientX: number; clientY: number 
 const GALAXY_EYE = new Vector3(0, 1000, 580)
 /** The camera relative to a sun when looking at its system. */
 const SYSTEM_EYE = new Vector3(0, 150, 100)
-/** How long the camera takes to glide from the end of a flight into the normal view. */
+/** How long the camera takes to glide from a stopped flight into the normal view; and from the
+ *  outro, which leaves it further out and looking the other way. */
 const HANDOFF_SECONDS = 1.8
+const LANDING_SECONDS = 2.6
+/** How far out the outro keeps the point the camera looks at; and the nearest it takes the point
+ *  the flight left it looking at to be. */
+const LOOK_REACH = 200
+const LOOK_NEAREST = 60
 
 /** The side panel covers the right; centre the view in what is left (as the mockup does). */
 const SIDE_PANEL_SHIFT = 170
 const NARROW = 820
+/** How far above the disc the orb's light comes from, against one unit towards the core. */
+const SUN_HEIGHT = 0.5
+
+/** A flyby in progress. */
+type Flight = {
+  /** The stars in visiting order. */
+  names: string[]
+  /** Take-off, and when the intro hands over to the flight. */
+  t0: number
+  flightT0: number
+  /** The orb ship: on screen in the intro and the outro, hidden while flying. */
+  orb: Orb
+  /** The orbit, in the disc's frame. */
+  route: FlybyRoute
+  /** Once the flight is over: where it left the camera looking, in the disc's frame, and the side
+   *  of the orb the last star is on (flyby.ts `outroAt`). */
+  outro: { look: Vector3; side: 1 | -1 } | null
+}
+
+/** The camera on its way from a flyby into the normal view: the pose and field of view the flyby
+ *  left it with. `landed`: at the last star, whose system it glides into. */
+type Handoff = { pos: Vector3; look: Vector3; fov: number; t0: number; seconds: number; landed: boolean }
 
 export class GalaxyScene {
   private readonly renderer: WebGLRenderer
+  /** Frees the bloom and roll-off (post.ts). */
+  private readonly stopPost: () => void
   private readonly camera = new PerspectiveCamera(50, 1, 1, 10000)
   private readonly scene = new Scene()
   private readonly galaxy: Galaxy
@@ -96,21 +140,9 @@ export class GalaxyScene {
   private frameId = 0
   private width = 1
   private height = 1
-  /** The flight in progress, its stars in order and when it took off. */
-  private fly: {
-    /** The stars in visiting order. */
-    names: string[]
-    /** Take-off, and when the intro hands over to the flight. */
-    t0: number
-    flightT0: number
-    carrier: Carrier
-    /** The orbit, in the disc's frame. */
-    route: FlybyRoute
-    /** The shuttle is out of the bay and flying the orbit. */
-    out: boolean
-  } | null = null
-  /** After a flight: the camera pose it left, blended into the normal view over HANDOFF_SECONDS. */
-  private handoff: { pos: Vector3; look: Vector3; t0: number } | null = null
+  private fly: Flight | null = null
+  /** After a flyby: the camera gliding into the normal view. */
+  private handoff: Handoff | null = null
   /** Where the camera looked last frame. */
   private readonly look = new Vector3()
 
@@ -118,9 +150,9 @@ export class GalaxyScene {
     private readonly canvas: HTMLCanvasElement,
     labelRoot: HTMLElement,
   ) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', ...HDR_BUFFER })
     this.renderer.outputColorSpace = SRGBColorSpace
-    this.renderer.setClearColor(0x03040a, 1)
+    this.stopPost = postProcess(this.renderer, BACKGROUND)
     this.labels = new Labels(labelRoot)
 
     this.galaxy = buildGalaxy()
@@ -235,8 +267,8 @@ export class GalaxyScene {
     this.galaxyRig = zoomAbout(this.galaxyRig, factor, point, GALAXY_ZOOM)
   }
 
-  /** Takes off: lays the orbit around every star, then places the carrier in the disc so its
-   *  launch leaves the bay exactly at the orbit's start, along it. The intro starts inside it. */
+  /** Takes off: lays the orbit around every star, then places the orb ship in the disc so the
+   *  launch leaves its bore exactly at the orbit's start, along it. The intro starts beside it. */
   private takeOff(): void {
     if (this.fly) return
     const all = projects.peek().filter((p) => this.systems.has(p.name)).map((p) => p.name)
@@ -245,38 +277,81 @@ export class GalaxyScene {
       queueMicrotask(() => (flyby.value = false))
       return
     }
-    const carrier = new Carrier()
-    // The bay's frame in the disc: out through the doors (-z) is the orbit's heading, up is up.
-    const z = route.heading.clone().negate()
-    const y = new Vector3(0, 1, 0)
-    const x = new Vector3().crossVectors(y, z).normalize()
-    carrier.group.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(x, y, z))
-    // Where the launch ends, in the bay's frame, lands on the orbit's start.
-    const exit = introAt(INTRO_SECONDS).camera.applyQuaternion(carrier.group.quaternion)
-    carrier.group.position.copy(route.start).sub(exit)
-    this.galaxy.disc.add(carrier.group)
-    this.galaxy.disc.updateMatrixWorld(true)
-    this.fly = { names: route.order.map((i) => all[i]!), t0: this.last, flightT0: this.last + INTRO_SECONDS, carrier, route, out: false }
+    const orb = new Orb()
+    this.galaxy.disc.add(orb.group)
+    // Where the launch ends, in the orb's frame, lands on the orbit's start, heading along it.
+    this.placeOrb(orb, route.heading, introAt(INTRO_SECONDS).camera, route.start)
+    // Its sun is the galaxy's core; its hull mirrors the galaxy as it is now.
+    this.lightFromCore(orb)
+    orb.reflect(this.renderer, this.scene)
+    this.fly = { names: route.order.map((i) => all[i]!), t0: this.last, flightT0: this.last + INTRO_SECONDS, orb, route, outro: null }
     this.handoff = null
     // The overlay shows the galaxy list behind the flight; the zoom starts from the whole galaxy.
     openGalaxy()
     this.zoom = 0
     this.focus = null
     this.galaxyRig = restRig()
-    // The cockpit view is centred: the side panel steps aside while flying.
+    // The view is centred: the side panel steps aside while flying.
     this.applyViewOffset(0)
   }
 
-  /** Ends the flight. `landed`: it reached the last star, whose system then opens; else it was
+  /** Turns the orb so that out of its bore (-z) is `heading`, up being up, and puts it where
+   *  `seat`, a point in its own frame, lies on `at`. Both are in the disc's frame. */
+  private placeOrb(orb: Orb, heading: Vector3, seat: Vector3, at: Vector3): void {
+    const z = heading.clone().negate()
+    const y = new Vector3(0, 1, 0)
+    const x = new Vector3().crossVectors(y, z).normalize()
+    orb.group.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(x, y, z))
+    orb.group.position.copy(at).sub(seat.clone().applyQuaternion(orb.group.quaternion))
+    this.galaxy.disc.updateMatrixWorld(true)
+  }
+
+  /** Lights the orb by the galaxy's core, raised a little so the light falls from above. */
+  private lightFromCore(orb: Orb): void {
+    const core = orb.fromWorld(this.galaxy.disc.getWorldPosition(new Vector3())).setY(0).normalize()
+    orb.lightFrom(core.add(new Vector3(0, SUN_HEIGHT, 0)))
+  }
+
+  /** The flight is over: the orb, at whose nose the camera rode, comes back into the picture. Puts
+   *  it where it will come to rest, so that the outro starts on the orbit's end and heads on along
+   *  it; lit by the last star, in something of that star's colour, and mirroring the sky as it is
+   *  there. Answers the outro's start. */
+  private arrive(fly: Flight): NonNullable<Flight['outro']> {
+    const { orb, route } = fly
+    this.placeOrb(orb, route.arrival, outroAt(0).camera, route.end)
+    orb.group.visible = true
+    // The last star may have gone out during the flight.
+    const system = this.systems.get(fly.names[fly.names.length - 1]!)
+    const star = system ? orb.fromWorld(system.worldPosition()) : null
+    if (system && star) orb.lightFrom(star, spriteColor(system.look.glow))
+    else this.lightFromCore(orb)
+    orb.reflect(this.renderer, this.scene)
+    // The point the flight left the camera looking at, kept in the disc as it turns: the camera
+    // goes on sliding past it as it did. Only a point right in front of the camera is pushed out
+    // along that line, or the view would swing round it.
+    const facing = this.look.clone().sub(this.camera.position)
+    const reach = Math.max(facing.length(), LOOK_NEAREST)
+    return {
+      look: this.galaxy.disc.worldToLocal(this.camera.position.clone().addScaledVector(facing.normalize(), reach)),
+      side: star && star.x < 0 ? -1 : 1,
+    }
+  }
+
+  /** Ends the flyby. `landed`: the outro played out, and the last star's system opens; else it was
    *  stopped and the camera glides back to the galaxy. */
   private land(landed: boolean): void {
     const fly = this.fly
     if (!fly) return
     this.fly = null
-    fly.carrier.dispose()
-    this.camera.fov = 50
-    this.applyViewOffset()
-    this.handoff = { pos: this.camera.position.clone(), look: this.look.clone(), t0: this.last }
+    fly.orb.dispose()
+    this.handoff = {
+      pos: this.camera.position.clone(),
+      look: this.look.clone(),
+      fov: this.camera.fov,
+      t0: this.last,
+      seconds: landed ? LANDING_SECONDS : HANDOFF_SECONDS,
+      landed,
+    }
     flybyStatus.value = null
     if (landed) {
       const last = fly.names[fly.names.length - 1]!
@@ -288,41 +363,59 @@ export class GalaxyScene {
     }
   }
 
-  /** Tells the HUD what is happening, when that changed. */
+  /** Tells the overlay what is happening, when that changed. */
   private status(next: NonNullable<typeof flybyStatus.value>): void {
     const now = flybyStatus.peek()
-    if (!now || now.stage !== next.stage || now.index !== next.index || now.countdown !== next.countdown) flybyStatus.value = next
+    if (!now || now.stage !== next.stage || now.index !== next.index) flybyStatus.value = next
   }
 
-  /** One frame of the intro or the flight. The intro plays in the carrier; then the route is laid
-   *  from where the launch left the shuttle, and flown at SPEED, looking ahead and turning
-   *  smoothly towards the star coming up. */
+  /** One frame of the flyby. The intro plays round and through the orb, in its frame; then the
+   *  orbit is flown at SPEED from where the launch left the camera, looking ahead and turning
+   *  smoothly towards the star coming up; and the outro plays round the orb again, where it stops. */
   private flyFrame(t: number, dt: number): void {
     const fly = this.fly!
+    const { orb, route } = fly
     const disc = this.galaxy.disc
+    const total = fly.names.length
     const s = t - fly.t0
-    const first = { name: fly.names[0]!, index: 0, total: fly.names.length }
     if (s < INTRO_SECONDS) {
       const moment = introAt(s)
-      fly.carrier.update(moment, t)
-      this.camera.position.copy(fly.carrier.toWorld(moment.camera))
-      this.look.copy(fly.carrier.toWorld(moment.look))
+      orb.update(moment, t)
+      this.camera.position.copy(orb.toWorld(moment.camera))
+      this.look.copy(orb.toWorld(moment.look))
       this.camera.lookAt(this.look)
       this.setFov(moment.fov)
-      this.status({ ...first, stage: moment.stage, countdown: moment.countdown })
+      this.status({ name: fly.names[0]!, index: 0, total, stage: moment.stage })
       return
     }
-    if (!fly.out) {
-      // Out of the bay at SPEED, on the orbit: we are the shuttle now, the cockpit frame stands in for it.
-      fly.out = true
-      fly.carrier.shuttle.visible = false
-    }
-    const route = fly.route
     const flown = t - fly.flightT0
+    if (flown >= route.duration) {
+      // The outro. The camera turns from where the flight left it looking to the orb, and from
+      // there on looks where the outro has it look.
+      const left = flown - route.duration
+      if (left >= OUTRO_SECONDS) {
+        this.land(true)
+        return
+      }
+      fly.outro ??= this.arrive(fly)
+      const moment = outroAt(left, fly.outro.side)
+      orb.update(moment, t)
+      this.camera.position.copy(orb.toWorld(moment.camera))
+      const from = disc.localToWorld(fly.outro.look.clone()).sub(this.camera.position).normalize()
+      const to = orb.toWorld(moment.look).sub(this.camera.position).normalize()
+      this.look.copy(this.camera.position).addScaledVector(turn(from, to, moment.turned), LOOK_REACH)
+      this.camera.lookAt(this.look)
+      this.setFov(moment.fov)
+      this.status({ name: fly.names[total - 1]!, index: total - 1, total, stage: moment.stage })
+      return
+    }
+    // Out of the orb at SPEED, on the orbit. The orb is behind the camera, and out of the picture
+    // until the outro.
+    orb.group.visible = false
     const u = flightProgress(flown, route.duration)
     const index = currentStar(u, route.passes)
     const name = fly.names[index]!
-    this.status({ name, index, total: fly.names.length, stage: 'flying', countdown: null })
+    this.status({ name, index, total, stage: 'flying' })
     const position = disc.localToWorld(route.curve.getPointAt(u))
     const ahead = disc.localToWorld(route.curve.getPointAt(Math.min(1, u + 0.025)))
     const star = this.systems.get(name)?.worldPosition() ?? ahead
@@ -336,7 +429,6 @@ export class GalaxyScene {
     this.camera.lookAt(this.look)
     // The launch's wide view narrows back to normal.
     this.setFov(50 + 12 * (1 - MathUtils.smootherstep(flown, 0, 1.6)))
-    if (flown >= route.duration) this.land(true)
   }
 
   private setFov(fov: number): void {
@@ -345,8 +437,13 @@ export class GalaxyScene {
     this.camera.updateProjectionMatrix()
   }
 
+  /** How far the view shifts left to clear the side panel, in pixels. */
+  private panelShift(): number {
+    return this.width > NARROW ? SIDE_PANEL_SHIFT : 0
+  }
+
   /** Shifts the view left of the side panel (or by `shift` pixels). */
-  private applyViewOffset(shift = this.width > NARROW ? SIDE_PANEL_SHIFT : 0): void {
+  private applyViewOffset(shift = this.panelShift()): void {
     this.camera.setViewOffset(this.width, this.height, shift, 0, this.width, this.height)
     this.camera.updateProjectionMatrix()
   }
@@ -358,6 +455,7 @@ export class GalaxyScene {
     this.systems.clear()
     for (const nova of this.supernovae.splice(0)) nova.dispose()
     this.labels.clear()
+    this.stopPost()
     this.renderer.dispose()
   }
 
@@ -450,11 +548,18 @@ export class GalaxyScene {
       const systemEye = centre.clone().addScaledVector(SYSTEM_EYE, this.systemRig.scale)
       const position = new Vector3().lerpVectors(galaxyEye, systemEye, e)
       const look = new Vector3().lerpVectors(this.galaxyRig.target, centre, e)
-      // Just after a flight: from where it left the camera into this view.
+      // Just after a flyby: from where it left the camera into this view, which slides back to the
+      // left of the side panel as that comes back.
       if (this.handoff) {
-        const k = MathUtils.smootherstep((t - this.handoff.t0) / HANDOFF_SECONDS, 0, 1)
-        position.lerpVectors(this.handoff.pos, position, k)
-        look.lerpVectors(this.handoff.look, look, k)
+        const { pos, look: from, fov, t0, seconds } = this.handoff
+        const k = MathUtils.smootherstep((t - t0) / seconds, 0, 1)
+        position.lerpVectors(pos, position, k)
+        look.lerpVectors(from, look, k)
+        this.setFov(MathUtils.lerp(fov, 50, k))
+        this.applyViewOffset(this.panelShift() * k)
+        // A landing is in the system at once, as far as the zoom goes; what the zoom shows (the
+        // dimmed galaxy, the orbits, the labels) comes in with the camera.
+        e *= k
         if (k >= 1) this.handoff = null
       }
       this.camera.position.copy(position)
@@ -479,9 +584,10 @@ export class GalaxyScene {
       this.supernovae.splice(i, 1)
     }
     this.camera.updateMatrixWorld()
-    // Inside the carrier no star labels: they would float on the hangar walls.
-    const inBay = !!this.fly && !this.fly.out
-    this.placeLabels(this.fly ? null : this.focus ? this.systems.get(this.focus) ?? null : null, e, !inBay)
+    // No star labels over the orb, nor on the way from the outro into the last star's system: at
+    // the end of that the zoom hides them anyway.
+    const stars = this.fly ? starLabels(t - this.fly.flightT0, this.fly.route.duration) : this.handoff?.landed ? 0 : 1
+    this.placeLabels(this.fly ? null : this.focus ? this.systems.get(this.focus) ?? null : null, e, stars)
     this.renderer.render(this.scene, this.camera)
   }
 
@@ -511,10 +617,11 @@ export class GalaxyScene {
     return Math.max(0.001, formedAt(uForm.value, Math.hypot(p.x, p.z)))
   }
 
-  private placeLabels(focused: StarSystem | null, e: number, stars = true): void {
+  /** `stars`: how much the star labels show, 0..1. */
+  private placeLabels(focused: StarSystem | null, e: number, stars = 1): void {
     const labels = this.labels
     labels.begin()
-    const starAlpha = stars ? 1 - Math.min(1, e * 1.6) : 0
+    const starAlpha = stars * (1 - Math.min(1, e * 1.6))
     if (starAlpha > 0.01) {
       for (const system of this.systems.values()) {
         if (!this.alive.has(system.name)) continue

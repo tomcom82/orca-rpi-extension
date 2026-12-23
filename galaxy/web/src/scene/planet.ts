@@ -22,6 +22,7 @@ import {
 import type { TaskView } from '@protocol'
 import { COLORS, hashString, planetLook, type PlanetKind } from '../palette'
 import { statusOf, type TaskStatus } from '../state'
+import { display } from './post'
 import bodyVert from './shaders/body.vert?raw'
 import gasFrag from './shaders/gas.frag?raw'
 import iceFrag from './shaders/ice.frag?raw'
@@ -123,7 +124,7 @@ export class Planet {
 
     // The glow of the sun's colour around the planet, as in the mockup.
     this.glow = new Sprite(
-      new SpriteMaterial({ map: glowTexture(), color: spriteColor(glow), opacity: 0.3, transparent: true, depthWrite: false, blending: AdditiveBlending }),
+      display(new SpriteMaterial({ map: glowTexture(), color: spriteColor(glow), opacity: 0.3, transparent: true, depthWrite: false, blending: AdditiveBlending })),
     )
     this.glow.scale.setScalar(this.radius * 2.9)
     this.group.add(this.glow)
@@ -136,13 +137,13 @@ export class Planet {
     tilt.add(this.body)
     this.group.add(tilt)
 
-    this.halo = new Sprite(new SpriteMaterial({ map: ringTexture(), transparent: true, depthWrite: false, blending: AdditiveBlending }))
+    this.halo = new Sprite(display(new SpriteMaterial({ map: ringTexture(), transparent: true, depthWrite: false, blending: AdditiveBlending })))
     this.group.add(this.halo)
 
     // Each planet's moon orbits on its own slant, so two busy planets do not move in step.
     this.moonTilt = 0.35 + ((h >>> 14) % 5) * 0.22
     this.moon = new Sprite(
-      new SpriteMaterial({ map: glowTexture(), color: MOON_COLOR, transparent: true, depthWrite: false, blending: AdditiveBlending }),
+      display(new SpriteMaterial({ map: glowTexture(), color: MOON_COLOR, transparent: true, depthWrite: false, blending: AdditiveBlending })),
     )
     this.moon.scale.setScalar(this.radius * 0.9)
     this.moon.visible = false
@@ -158,14 +159,16 @@ export class Planet {
     trail.setAttribute('color', new BufferAttribute(colors, 3))
     this.trail = new Points(
       trail,
-      new PointsMaterial({
-        map: glowTexture(),
-        size: this.radius * 0.55,
-        vertexColors: true,
-        transparent: true,
-        depthWrite: false,
-        blending: AdditiveBlending,
-      }),
+      display(
+        new PointsMaterial({
+          map: glowTexture(),
+          size: this.radius * 0.55,
+          vertexColors: true,
+          transparent: true,
+          depthWrite: false,
+          blending: AdditiveBlending,
+        }),
+      ),
     )
     this.trail.visible = false
     this.trail.frustumCulled = false

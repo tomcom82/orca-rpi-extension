@@ -18,6 +18,7 @@ import {
 } from 'three'
 import type { StarLook } from '../palette'
 import { BODIES_ORDER } from './galaxy'
+import { display } from './post'
 import { SUN_RADIUS, sunMaterial } from './sun'
 import { glowTexture } from './textures'
 import { shaderColor, spriteColor, uPixelRatio, uPointScale } from './uniforms'
@@ -245,7 +246,7 @@ export class Supernova {
 
   private sprite(color: Color): Sprite {
     const sprite = new Sprite(
-      new SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: AdditiveBlending, opacity: 0 }),
+      display(new SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: AdditiveBlending, opacity: 0 })),
     )
     sprite.visible = false
     this.sprites.push(sprite)

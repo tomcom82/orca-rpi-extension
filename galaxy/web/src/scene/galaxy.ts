@@ -21,6 +21,7 @@ import {
   Vector3,
 } from 'three'
 import { hashString } from '../palette'
+import { display } from './post'
 import glowFrag from './shaders/glow.frag?raw'
 import glowVert from './shaders/glow.vert?raw'
 import { glowTexture } from './textures'
@@ -363,7 +364,7 @@ export function buildGalaxy(seed = 7): Galaxy {
 
 export function glowSprite(color: Color, opacity: number, size: number, at: Vector3): Sprite {
   const sprite = new Sprite(
-    new SpriteMaterial({ map: glowTexture(), color, opacity, transparent: true, depthWrite: false, blending: AdditiveBlending }),
+    display(new SpriteMaterial({ map: glowTexture(), color, opacity, transparent: true, depthWrite: false, blending: AdditiveBlending })),
   )
   sprite.scale.setScalar(size)
   sprite.position.copy(at)
