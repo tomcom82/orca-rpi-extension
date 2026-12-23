@@ -30,13 +30,13 @@ import {
   openGalaxy,
   openPlanet,
   openSystem,
-  projects,
   RINGS,
   stateLabel,
   taskName,
   view,
   type ProjectView,
 } from '../state'
+import { visibleProjects } from '../people'
 import {
   currentStar,
   ellipseRoute,
@@ -185,8 +185,8 @@ export class GalaxyScene {
       () => this.canvas.removeEventListener('pointermove', onMove),
       () => this.canvas.removeEventListener('click', onClick),
       ...this.listenForZoom(),
-      // Bodies follow state; the effect reads `projects`, `closing` and `dying`.
-      effect(() => this.syncSystems(projects.value, closing.value, dying.value)),
+      // Bodies follow state; the effect reads the projects shown (people.ts), `closing` and `dying`.
+      effect(() => this.syncSystems(visibleProjects.value, closing.value, dying.value)),
       // The header button: take off, or stop and glide back.
       effect(() => (flyby.value ? this.takeOff() : this.land(false))),
     )
@@ -271,7 +271,7 @@ export class GalaxyScene {
    *  launch leaves its bore exactly at the orbit's start, along it. The intro starts beside it. */
   private takeOff(): void {
     if (this.fly) return
-    const all = projects.peek().filter((p) => this.systems.has(p.name)).map((p) => p.name)
+    const all = visibleProjects.peek().filter((p) => this.systems.has(p.name)).map((p) => p.name)
     const route = ellipseRoute(all.map((name) => this.systems.get(name)!.localPosition.clone()))
     if (!route) {
       queueMicrotask(() => (flyby.value = false))
@@ -642,7 +642,7 @@ export class GalaxyScene {
       for (const planet of focused.planets.values()) {
         const task = planet.view
         const at = planet.group.getWorldPosition(new Vector3())
-        labels.show(`planet:${task.id}`, this.below(at, planet.radius * 1.5), [taskName(task), `${task.worktree} · ${stateLabel(task)}`], {
+        labels.show(`planet:${task.id}`, this.below(at, planet.radius * 1.5), [taskName(task), `${task.owner} · ${task.worktree} · ${stateLabel(task)}`], {
           cls: task.ready ? 'planet ready' : 'planet',
           opacity: systemAlpha,
         })

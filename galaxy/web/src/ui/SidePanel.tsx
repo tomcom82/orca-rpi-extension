@@ -16,7 +16,6 @@ import {
   phaseSlices,
   phaseTitle,
   plural,
-  projects,
   stateLabel,
   statusOf,
   taskName,
@@ -24,6 +23,7 @@ import {
   view,
   type ProjectView,
 } from '../state'
+import { person, visibleProjects } from '../people'
 import { CommentList } from './CommentList'
 import { RESULT_TEXT, safeResult, sliceDoc } from './PhasePie'
 
@@ -31,8 +31,8 @@ export function SidePanel() {
   const v = view.value
   return (
     <aside class="side">
-      {v.mode === 'galaxy' && <GalaxyList list={projects.value} />}
-      {v.mode === 'system' && <SystemList project={projects.value.find((p) => p.name === v.project)} />}
+      {v.mode === 'galaxy' && <GalaxyList list={visibleProjects.value} />}
+      {v.mode === 'system' && <SystemList project={visibleProjects.value.find((p) => p.name === v.project)} />}
       {v.mode === 'planet' && <PlanetDocs task={tasks.value.get(v.taskId)} />}
       {v.mode === 'reader' && <ReaderSide taskId={v.taskId} doc={v.doc} />}
     </aside>
@@ -44,9 +44,14 @@ function GalaxyList({ list }: { list: ProjectView[] }) {
     <>
       <h2>Galaxy</h2>
       <div class="sub">Each star is a project with active worktrees. Click a star to fly into its system.</div>
-      {list.length === 0 && (
+      {list.length === 0 && person.value === null && (
         <p class="hint empty">
           No synced tasks yet. Switch on <b>Sync to galaxy server</b> in RPI Runner and connect it in its Galaxy tab.
+        </p>
+      )}
+      {list.length === 0 && person.value !== null && (
+        <p class="hint empty">
+          <b>{person.value}</b> has no open tasks. Choose Everyone at the top to see all planets.
         </p>
       )}
       {list.map((p) => (
@@ -82,7 +87,7 @@ function SystemList({ project }: { project: ProjectView | undefined }) {
               {taskName(task)}
               <br />
               <span class="hint">
-                {task.worktree} · {stateLabel(task)} · {ageDays(task, now)} d
+                <span class="who">{task.owner}</span> · {task.worktree} · {stateLabel(task)} · {ageDays(task, now)} d
               </span>
             </span>
             <span class={`state ${status}`}>{status === 'done' ? stateLabel(task) : STATUS_TEXT[status]}</span>
@@ -131,7 +136,7 @@ function PlanetDocs({ task }: { task: TaskView | undefined }) {
       </button>
       <h2>{taskName(task)}</h2>
       <div class="sub">
-        worktree {task.worktree} · {task.owner} · {stateLabel(task)} · {plural(age, 'day')} old
+        <span class="who">{task.owner}</span> · worktree {task.worktree} · {stateLabel(task)} · {plural(age, 'day')} old
       </div>
       {slices.map((slice) =>
         slice.docs.length ? (

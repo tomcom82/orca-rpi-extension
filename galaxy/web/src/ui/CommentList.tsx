@@ -17,6 +17,14 @@ export const CHIP: Record<CommentState, [string, string]> = {
   resolved: ['resolved', 'resolved'],
 }
 
+/** When a comment was written: the time today, else the day and time, in the browser's locale. */
+export function when(iso: string, now = new Date()): string {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return ''
+  const time = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  return at.toDateString() === now.toDateString() ? time : `${at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${time}`
+}
+
 export function CommentList({ task, doc }: { task: TaskView; doc: string }) {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -85,6 +93,9 @@ export function CommentList({ task, doc }: { task: TaskView; doc: string }) {
               </div>
             ) : (
               <>
+                <div class="by" data-author={c.author}>
+                  <span class="who">{c.author}</span> · <time dateTime={c.createdAt}>{when(c.createdAt)}</time>
+                </div>
                 <div class="text">{c.text}</div>
                 <span class={`chip ${chip}`}>{words}</span>
                 {c.state === 'draft' && !sending && (

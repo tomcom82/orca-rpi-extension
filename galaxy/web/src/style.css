@@ -6,6 +6,8 @@
   --line: #ffffff1a;
   --ready: #ffcc4d;
   --done: #4ade80;
+  /* People: owners of tasks and authors of comments. */
+  --who: #c4a7ff;
   --work: #7d86a8;
 }
 * { box-sizing: border-box; }
@@ -36,6 +38,14 @@ body.flat #labels { opacity: 0; }
 .label span:first-child { font-size: 12px; font-weight: 600; color: #d8dbe8; }
 .label span + span { font-size: 11px; color: var(--muted); }
 .label.ready span + span { color: var(--ready); }
+/* The person filter in the header, and owners and authors in the side panel. */
+.people {
+  flex: none; padding: 4px 8px; border-radius: 16px; border: 1px solid var(--line); background: #ffffff10;
+  color: var(--fg); font: inherit; font-size: 12px; cursor: pointer;
+}
+.people.on { border-color: var(--who); color: var(--who); }
+body.flying .people { opacity: 0; pointer-events: none; }
+.who { color: var(--who); }
 .label.ring span:first-child { font-size: 10px; font-weight: 400; color: var(--muted); }
 
 /* The overlay takes clicks only where it draws. */
@@ -234,6 +244,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .cmt:hover { background: #ffffff08; }
 .cmt .quote { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
 .cmt .quote .changed { color: #ff9f6b; font-style: italic; }
+.cmt .by { color: var(--muted); font-size: 11px; margin-bottom: 2px; }
 .cmt .text { white-space: pre-wrap; }
 .cmt .tools { float: right; display: flex; gap: 4px; margin-top: 3px; }
 .cmt .edit, .cmt .del {

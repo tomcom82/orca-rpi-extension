@@ -66,6 +66,10 @@ orb's rings. The scene is drawn into a buffer that holds more than white, then b
 brightest parts roll off towards white instead of clipping (`web/src/scene/post.ts`). A GPU
 without such buffers shows the scene as before, without the glow.
 
+Each planet belongs to the person whose key synced it: planet labels and the side panel's
+worktrees show the owner, and the **Everyone** menu (top right) shows one person's planets only. Each comment
+shows its author and when it was written; the website has no login yet, so the author is "lead".
+
 A planet's side panel also has **Start <next phase>**: RPI Runner in that worktree starts the phase
 within about 10 s, as its own Start button would, or the panel says why it did not.
 

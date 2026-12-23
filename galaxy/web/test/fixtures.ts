@@ -1,4 +1,5 @@
 import type { TaskView } from '@protocol'
+import { person } from '../src/people'
 import { closing, dying, forgetComments, tasks, view } from '../src/state'
 import { toasts } from '../src/toasts'
 
@@ -29,5 +30,6 @@ export function reset(): void {
   closing.value = new Map()
   dying.value = new Set()
   toasts.value = []
+  person.value = null
   forgetComments()
 }

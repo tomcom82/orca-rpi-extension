@@ -18,8 +18,8 @@ let requests: { url: string; method: string; body: unknown }[] = []
 /** What the stand-in server answers GET comments with. */
 let serverComments: Comment[] = []
 
-function comment(id: string, paragraphLine: number, state: Comment['state'], text = `comment ${id}`): Comment {
-  return { id, doc: DOC, paragraphLine, text, author: 'lead', createdAt: '2026-12-21T10:00:00.000Z', state }
+function comment(id: string, paragraphLine: number, state: Comment['state'], text = `comment ${id}`, author = 'lead'): Comment {
+  return { id, doc: DOC, paragraphLine, text, author, createdAt: '2026-12-21T10:00:00.000Z', state }
 }
 
 function reply(body: unknown, status = 200): Response {
@@ -460,6 +460,12 @@ describe('Reader', () => {
     expect(listed.textContent).toContain('sent · waiting for Send review')
     expect(block(7).classList.contains('has')).toBe(true)
     expect(block(7).querySelector('.count')?.textContent).toBe('1')
+  })
+
+  it('shows who wrote each comment', () => {
+    open([comment('a1', 5, 'draft', 'One.', 'Tom'), comment('a2', 7, 'resolved', 'Two.', 'Laurens')])
+    const by = (id: string) => root.querySelector(`[data-comment="${id}"] .by`)?.getAttribute('data-author')
+    expect([by('a1'), by('a2')]).toEqual(['Tom', 'Laurens'])
   })
 
   it('marks a comment "paragraph changed" when its line is gone', () => {

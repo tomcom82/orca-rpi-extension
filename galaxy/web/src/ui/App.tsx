@@ -1,7 +1,8 @@
 // The HTML overlay on the canvas: header with crumbs and legend, the side panel, in the planet
 // view the phase pie, the reader and the toasts. It renders from the same signals the scene follows.
 import { COLORS } from '../palette'
-import { connection, flyby, flybyStatus, openGalaxy, openPlanet, openSystem, projects, taskName, tasks, view } from '../state'
+import { people, person, setPerson, visibleProjects } from '../people'
+import { connection, flyby, flybyStatus, openGalaxy, openPlanet, openSystem, taskName, tasks, view } from '../state'
 import { PhasePie } from './PhasePie'
 import { Reader } from './Reader'
 import { SidePanel } from './SidePanel'
@@ -16,6 +17,7 @@ export function App() {
         <h1>RPI GALAXY</h1>
         <Crumbs />
         <Legend />
+        <PersonFilter />
         <FlybyButton />
       </header>
       <FlybyHud />
@@ -29,10 +31,34 @@ export function App() {
   )
 }
 
+/** Top right: show everyone's planets, or one person's. A chosen person without open tasks now
+ *  stays listed, so the choice is still visible and can be undone. */
+function PersonFilter() {
+  const who = person.value
+  const list = people.value
+  const names = who && !list.some((p) => p.name === who) ? [...list, { name: who, tasks: 0 }] : list
+  return (
+    <select
+      class={who ? 'people on' : 'people'}
+      aria-label="Show the planets of"
+      title="Show everyone's planets, or one person's"
+      value={who ?? ''}
+      onChange={(e) => setPerson((e.currentTarget as HTMLSelectElement).value || null)}
+    >
+      <option value="">Everyone</option>
+      {names.map((p) => (
+        <option key={p.name} value={p.name}>
+          {p.name} ({p.tasks})
+        </option>
+      ))}
+    </select>
+  )
+}
+
 /** Top right: fly past every star in first person, or stop and glide back. */
 function FlybyButton() {
   const on = flyby.value
-  const none = projects.value.length === 0
+  const none = visibleProjects.value.length === 0
   return (
     <button
       type="button"
