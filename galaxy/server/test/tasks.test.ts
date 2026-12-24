@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Project, TaskView } from '@protocol'
-import { ALICE_KEY, closeTask, json, putTask, setup, taskState } from './helpers'
+import { keyRevokedKey } from '../src/galaxy-index'
+import { ALICE_KEY, closeTask, json, putTask, setup, taskState, webRequest } from './helpers'
 
 describe('PUT /api/tasks/:taskId', () => {
   it('creates a task stamped with owner and createdAt, stores it and publishes task.updated', async () => {
@@ -79,7 +80,7 @@ describe('PUT /api/tasks/:taskId', () => {
     await putTask(app, 't2', taskState({ project: 'another', worktree: 'w2' }))
     await putTask(app, 't3', taskState({ worktree: 'w3' }), ALICE_KEY)
     await closeTask(app, 't3', ALICE_KEY)
-    const galaxy = await json<Project[]>(await app.request('/api/galaxy'))
+    const galaxy = await json<Project[]>(await webRequest(app, '/api/galaxy'))
     expect(galaxy.map((p) => [p.name, p.tasks.map((t) => t.id)])).toEqual([
       ['another', ['t2']],
       ['orca-rpi-extension', ['t1']],
@@ -118,7 +119,7 @@ describe('GET /api/events', () => {
   it('streams published events as SSE', async () => {
     const { app } = await setup()
     const controller = new AbortController()
-    const res = await app.request('/api/events', { signal: controller.signal })
+    const res = await webRequest(app, '/api/events', { signal: controller.signal })
     expect(res.headers.get('Content-Type')).toContain('text/event-stream')
     const reader = res.body!.getReader()
     const decoder = new TextDecoder()
@@ -130,5 +131,18 @@ describe('GET /api/events', () => {
     expect(text).toMatch(/event: task\.updated\ndata: \{"type":"task\.updated","task":\{.*"id":"t1"/)
     await reader.cancel()
     controller.abort()
+  })
+
+  it('ends an open stream once its key is revoked', async () => {
+    const { app, deps, store } = await setup(undefined, { checkMs: 10 })
+    const res = await webRequest(app, '/api/events')
+    const reader = res.body!.getReader()
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain(': connected')
+
+    await store.put(keyRevokedKey('k-tom'), '{}', 'application/json')
+    await deps.index.reloadKeys(store)
+    // The next check finds the session gone and closes the stream: the browser then reconnects,
+    // gets a 401 and shows the login card.
+    expect((await reader.read()).done).toBe(true)
   })
 })

@@ -1,10 +1,11 @@
-// Boot: the overlay, the 3D scene, the first load and the live event stream.
-import { effect } from '@preact/signals'
+// Boot: the overlay, the 3D scene, the session check, then the first load and the live event stream.
+import { effect, untracked } from '@preact/signals'
 import { h, render } from 'preact'
-import { loadGalaxy, openEvents } from './api'
+import { loadGalaxy, openEvents, whoAmI } from './api'
 import { startRouter } from './router'
 import { GalaxyScene } from './scene/scene'
-import { back, flyby, view } from './state'
+import { me } from './session'
+import { back, flyby, setGalaxy, view } from './state'
 import { App } from './ui/App'
 import './style.css'
 
@@ -20,10 +21,11 @@ try {
   document.body.classList.add('no-webgl')
 }
 
-// The planet view blurs the galaxy behind the pie, as in the mockup; the reader keeps it blurred.
+// The planet view blurs the galaxy behind the pie, as in the mockup; the reader keeps it blurred,
+// and so does the login card.
 effect(() => {
   const mode = view.value.mode
-  document.body.classList.toggle('flat', mode === 'planet' || mode === 'reader')
+  document.body.classList.toggle('flat', mode === 'planet' || mode === 'reader' || me.value === null)
   document.body.classList.toggle('reading', mode === 'reader')
 })
 effect(() => {
@@ -41,10 +43,32 @@ addEventListener('keydown', (e) => {
   }
 })
 
+// Nothing loads until someone is signed in; signing out drops the tasks and the event stream, so
+// nothing stays behind the login card.
 // The URL names the view: a reload or a shared link opens the same star, planet or document,
 // scrolled where it was. It waits for the tasks, or every link would fall back to the galaxy.
 // A failed load leaves the URL alone, so a reload once the server is back still opens it.
-loadGalaxy()
-  .then(startRouter)
-  .catch((error) => console.error('galaxy: loading failed', error))
-openEvents()
+let routerStarted = false
+let closeEvents: (() => void) | null = null
+effect(() => {
+  const who = me.value
+  // Only `me` drives this: what runs below reads other signals.
+  untracked(() => {
+    if (typeof who === 'string') {
+      if (closeEvents) return
+      loadGalaxy()
+        .then(() => {
+          if (routerStarted) return
+          routerStarted = true
+          startRouter()
+        })
+        .catch((error) => console.error('galaxy: loading failed', error))
+      closeEvents = openEvents()
+    } else if (who === null) {
+      closeEvents?.()
+      closeEvents = null
+      setGalaxy([])
+    }
+  })
+})
+void whoAmI()

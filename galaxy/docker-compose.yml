@@ -1,9 +1,10 @@
 # The demo on one machine: a local S3 (SeaweedFS: S3 API :9000, admin UI :9001) and the galaxy
-# server on :8787. Run from galaxy/: cp .env.example .env, pick S3 credentials, docker compose up -d
-# Then create a key from the host: npm run keys -- create --name <you>
+# server on :8787. Run from galaxy/: cp .env.example .env, pick S3 credentials and a SESSION_SECRET,
+# docker compose up -d. Then create a key from the host: npm run keys -- create --name <you>, and
+# sign in to the website with it.
 #
-# Every port is published on 127.0.0.1 only: the website has no login and the admin UI none either,
-# so nothing here is reachable from the network.
+# Every port is published on 127.0.0.1 only. The website now has a login, but the server speaks plain
+# HTTP and the S3 admin UI has no login at all, so nothing here is reachable from the network.
 #
 # SeaweedFS, not MinIO: MinIO stopped publishing its Docker images. Any S3 server works; set the
 # S3_* variables below (and S3_CONDITIONAL_WRITES=false if it ignores If-None-Match).
@@ -38,6 +39,9 @@ services:
       S3_REGION: us-east-1
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in galaxy/.env}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in galaxy/.env}
+      # Signs the website's session cookie (openssl rand -base64 32). SESSION_SECURE=1 behind TLS.
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in galaxy/.env (see .env.example)}
+      SESSION_SECURE: ${SESSION_SECURE:-}
     ports:
       - "127.0.0.1:8787:8787"
     restart: unless-stopped

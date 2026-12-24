@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { Project, StartRequest, StartView } from '@protocol'
-import { ALICE_KEY, closeTask, json, keysUnder, putTask, runnerHeaders, setup, taskState, TOM_KEY } from './helpers'
+import { ALICE_KEY, closeTask, json, keysUnder, putTask, runnerHeaders, setup, taskState, TOM_KEY, webRequest } from './helpers'
 
 type App = Awaited<ReturnType<typeof setup>>['app']
 
 const pressStart = (app: App, taskId: string, phase: unknown) =>
-  app.request(`/api/tasks/${taskId}/starts`, {
+  webRequest(app, `/api/tasks/${taskId}/starts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ phase }),
@@ -26,7 +26,7 @@ async function withTask() {
   return ctx
 }
 
-const served = async (app: App) => (await json<Project[]>(await app.request('/api/galaxy')))[0]!.tasks[0]!
+const served = async (app: App) => (await json<Project[]>(await webRequest(app, '/api/galaxy')))[0]!.tasks[0]!
 
 describe('Start requests', () => {
   it('Start saves a waiting request, which RPI Runner reads and the website sees', async () => {

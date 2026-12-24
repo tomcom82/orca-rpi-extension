@@ -1,8 +1,9 @@
-// npm run demo-review -- <taskId> [doc] [--url http://localhost:8787]
-// The lead's part of the end-to-end demo, without a browser: comments on two paragraphs of a
-// document (the first heading and the first paragraph) and presses Send review, through the same
-// endpoints the website uses. Without [doc] it picks the newest numbered document of the task.
-// RPI Runner then picks the review up from its inbox within 10 s.
+// npm run demo-review -- <taskId> [doc] --key <API key> [--url http://localhost:8787]
+// The reviewer's part of the end-to-end demo, without a browser: signs in with the personal API key
+// (--key or GALAXY_KEY), comments on two paragraphs of a document (the first heading and the first
+// paragraph) and presses Send review, through the same endpoints the website uses. Without [doc] it
+// picks the newest numbered document of the task. RPI Runner then picks the review up from its
+// inbox within 10 s.
 import type { Comment, Project, Review, TaskView } from '@protocol'
 import { pathToFileURL } from 'node:url'
 import { blocks } from '../web/src/markdown.ts'
@@ -10,6 +11,8 @@ import { blocks } from '../web/src/markdown.ts'
 export type DemoOptions = {
   /** The galaxy server, e.g. http://localhost:8787. */
   url: string
+  /** The personal API key the script signs in with, as on the website. */
+  key: string
   taskId: string
   doc?: string
   /** Replaced in tests. */
@@ -19,7 +22,7 @@ export type DemoOptions = {
 
 /** Posts two comments on the document and sends the review; answers the review. */
 export async function demoReview(options: DemoOptions): Promise<Review> {
-  const call = options.fetch ?? fetch
+  const fetchIt = options.fetch ?? fetch
   const print = options.print ?? (() => {})
   const base = options.url.replace(/\/+$/, '')
   const task = `${base}/api/tasks/${encodeURIComponent(options.taskId)}`
@@ -28,6 +31,22 @@ export async function demoReview(options: DemoOptions): Promise<Review> {
     const body = (await response.json().catch(() => null)) as (T & { error?: unknown }) | null
     if (!response.ok) throw new Error(`${what}: ${typeof body?.error === 'string' ? body.error : `HTTP ${response.status}`}`)
     return body as T
+  }
+
+  // Sign in as the website does; the session cookie goes along on every call after.
+  const signIn = await fetchIt(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: options.key }),
+  })
+  const who = await json<{ name: string }>(signIn, 'Could not sign in')
+  const cookie = /^([^;]+)/.exec(signIn.headers.get('Set-Cookie') ?? '')?.[1]
+  if (!cookie) throw new Error('Could not sign in: the server set no session cookie')
+  print(`Signed in as ${who.name}`)
+  const call = (url: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers)
+    headers.set('Cookie', cookie)
+    return fetchIt(url, { ...init, headers })
   }
 
   const galaxy = await json<Project[]>(await call(`${base}/api/galaxy`), 'Could not read the galaxy')
@@ -76,15 +95,20 @@ export async function demoReview(options: DemoOptions): Promise<Review> {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2)
-  const at = args.indexOf('--url')
-  const url = at >= 0 ? args.splice(at, 2)[1] : process.env.GALAXY_URL || 'http://localhost:8787'
+  const option = (name: string) => {
+    const at = args.indexOf(name)
+    return at >= 0 ? args.splice(at, 2)[1] : undefined
+  }
+  const url = option('--url') ?? (process.env.GALAXY_URL || 'http://localhost:8787')
+  const key = option('--key') ?? process.env.GALAXY_KEY
   const [taskId, doc] = args
-  if (!taskId || !url) {
-    console.log('usage: npm run demo-review -- <taskId> [doc] [--url http://localhost:8787]')
+  if (!taskId || !url || !key) {
+    console.log('usage: npm run demo-review -- <taskId> [doc] --key <API key> [--url http://localhost:8787]')
+    console.log('       (or set GALAXY_KEY instead of --key)')
     process.exit(2)
   }
   try {
-    await demoReview({ url, taskId, doc, print: (line) => console.log(line) })
+    await demoReview({ url, key, taskId, doc, print: (line) => console.log(line) })
   } catch (error) {
     console.error((error as Error).message)
     process.exit(1)

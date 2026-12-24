@@ -5,6 +5,15 @@ import type { GalaxyEvent } from '@protocol'
 
 type Listener = (event: GalaxyEvent) => void
 
+export type StreamOptions = {
+  /** How often an idle stream sends a comment, so proxies keep it open. */
+  pingMs?: number
+  /** How often `stillValid` is asked. */
+  checkMs?: number
+  /** Whether the caller may still receive events; false ends the stream. */
+  stillValid?: () => boolean | Promise<boolean>
+}
+
 export class EventHub {
   private readonly listeners = new Set<Listener>()
 
@@ -21,8 +30,11 @@ export class EventHub {
     return this.listeners.size
   }
 
-  /** The `GET /api/events` response: one SSE message per event, a comment every `pingMs`. */
-  stream(c: Context, pingMs = 25_000): Response {
+  /** The `GET /api/events` response: one SSE message per event, a comment every `pingMs`. When
+   *  `stillValid` answers false (checked every `checkMs`), the stream ends: the browser reconnects,
+   *  gets a 401 and shows the login card, so a revoked key or an expired session does not keep an
+   *  open page fed. */
+  stream(c: Context, { pingMs = 25_000, checkMs = 5_000, stillValid }: StreamOptions = {}): Response {
     return streamSSE(c, async (stream) => {
       const pending: GalaxyEvent[] = []
       let wake: (() => void) | null = null
@@ -34,6 +46,13 @@ export class EventHub {
         off()
         wake?.()
       })
+      const check = stillValid
+        ? setInterval(() => {
+            void Promise.resolve(stillValid()).then((valid) => {
+              if (!valid && !stream.aborted) stream.abort()
+            })
+          }, checkMs)
+        : undefined
       try {
         await stream.write(': connected\n\n')
         while (!stream.aborted) {
@@ -52,6 +71,7 @@ export class EventHub {
           if (!woken && !stream.aborted) await stream.write(': ping\n\n')
         }
       } finally {
+        clearInterval(check)
         off()
       }
     })

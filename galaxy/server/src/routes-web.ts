@@ -1,11 +1,12 @@
-// What the website reads, and the lead's comments. No login: docker-compose publishes the server on
-// 127.0.0.1 only, so only the demo machine reaches it. Comments,
-// reviews and markers are new objects, written once (putIfAbsent); nothing here overwrites or
-// removes an object: deleting a draft adds a `.deleted` marker.
+// What the website reads, and the comments of the person signed in. Every route needs a website
+// session (signed cookie); see routes-session.ts. Comments, reviews and markers are new objects,
+// written once (putIfAbsent); nothing here overwrites or removes an object: deleting a draft adds a
+// `.deleted` marker.
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { DOC_NAME_PATTERN, PHASE_ID_PATTERN, TASK_ID_PATTERN, type Comment, type Review, type StartView, type TaskView } from '@protocol'
 import type { Deps } from './app'
+import { readSession, sameOrigin, webAuth, type WebEnv } from './auth'
 import {
   COMMENT_ID_PATTERN,
   commentKey,
@@ -22,9 +23,6 @@ import {
 
 /** Longest comment accepted. */
 export const MAX_COMMENT_CHARS = 10_000
-/** Who wrote a comment when the website does not say: the demo has one reader, the lead. */
-const DEFAULT_AUTHOR = 'lead'
-const AUTHOR_PATTERN = /^[\p{L}\p{N} ._-]{1,64}$/u
 const TEXT_ERROR = `text must be 1 to ${MAX_COMMENT_CHARS} characters`
 
 /** The body's comment text, trimmed, or null when it is missing, empty or too long. */
@@ -33,8 +31,13 @@ function commentText(body: Record<string, unknown> | null): string | null {
   return text && text.length <= MAX_COMMENT_CHARS ? text : null
 }
 
-export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
-  const r = new Hono()
+export function webRoutes(deps: Deps): Hono<WebEnv> {
+  const { store, index, events, now, newId } = deps
+  const r = new Hono<WebEnv>()
+  // Mounted under /api this is /api/*, so it also answers an unknown /api path with 401 before the
+  // 404 fallback. It never runs for runner or session routes: those mount first, and Hono stops at
+  // the first handler that answers.
+  r.use('*', webAuth(deps), sameOrigin)
   const limit = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: 'body too large' }, 413),
@@ -85,14 +88,14 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
     const doc = body?.doc
     const line = body?.paragraphLine
     const text = commentText(body)
-    const author = body?.author === undefined ? DEFAULT_AUTHOR : body.author
+    // The person signed in; an `author` in the body is ignored.
+    const author = c.get('person')
     if (typeof doc !== 'string' || !DOC_NAME_PATTERN.test(doc)) return c.json({ error: 'bad document name' }, 400)
     if (!task.docs.includes(doc)) return c.json({ error: 'unknown document' }, 404)
     if (typeof line !== 'number' || !Number.isInteger(line) || line < 1) {
       return c.json({ error: 'paragraphLine must be a line number from 1' }, 400)
     }
     if (!text) return c.json({ error: TEXT_ERROR }, 400)
-    if (typeof author !== 'string' || !AUTHOR_PATTERN.test(author)) return c.json({ error: 'bad author' }, 400)
 
     const at = now()
     const comment: CommentRecord = { id: newId(), doc, paragraphLine: line, text, author, createdAt: at.toISOString() }
@@ -215,7 +218,13 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
     return c.json(view satisfies StartView | null, 201)
   })
 
-  r.get('/events', (c) => events.stream(c))
+  // The session is checked again while the stream is open, so revoking a key reaches an idle page.
+  r.get('/events', (c) =>
+    events.stream(c, {
+      checkMs: deps.session.checkMs,
+      stillValid: async () => (await readSession(c, deps)) !== null,
+    }),
+  )
 
   return r
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ALICE_KEY, closeTask, putDoc, putTask, setup } from './helpers'
+import { ALICE_KEY, closeTask, putDoc, putTask, setup, webRequest } from './helpers'
 
 const PRD = '04-prd-3d-artifact-viewer.md'
 
@@ -22,7 +22,7 @@ describe('PUT /api/tasks/:taskId/docs/:name', () => {
     expect((await putDoc(app, 't1', PRD, '# PRD v2')).status).toBe(204)
     expect(await store.get(`tasks/t1/docs/${PRD}`)).toBe('# PRD v2')
 
-    const res = await app.request(`/api/tasks/t1/docs/${PRD}`)
+    const res = await webRequest(app, `/api/tasks/t1/docs/${PRD}`)
     expect(res.status).toBe(200)
     expect(res.headers.get('Content-Type')).toContain('text/markdown')
     expect(await res.text()).toBe('# PRD v2')
@@ -47,7 +47,7 @@ describe('PUT /api/tasks/:taskId/docs/:name', () => {
   it('answers 404 on GET for a missing document', async () => {
     const { app } = await setup()
     await putTask(app, 't1')
-    expect((await app.request(`/api/tasks/t1/docs/${PRD}`)).status).toBe(404)
-    expect((await app.request(`/api/tasks/nope/docs/${PRD}`)).status).toBe(404)
+    expect((await webRequest(app, `/api/tasks/t1/docs/${PRD}`)).status).toBe(404)
+    expect((await webRequest(app, `/api/tasks/nope/docs/${PRD}`)).status).toBe(404)
   })
 })

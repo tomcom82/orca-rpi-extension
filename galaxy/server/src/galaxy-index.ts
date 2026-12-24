@@ -312,12 +312,22 @@ export class GalaxyIndex {
       .map(([name, tasks]) => ({ name, tasks: tasks.map((t) => this.served(t)) }))
   }
 
-  /** The owner name of a live (not revoked) key, from the key's SHA-256. */
-  ownerOf(keyHash: string): string | null {
+  /** The live (not revoked) key record with this SHA-256. */
+  keyOf(keyHash: string): KeyRecord | null {
     for (const record of this.keys.values()) {
-      if (record.sha256 === keyHash && !this.revoked.has(record.keyId)) return record.name
+      if (record.sha256 === keyHash && !this.revoked.has(record.keyId)) return record
     }
     return null
+  }
+
+  /** Whether the key is known and not revoked: a website session lives as long as its key. */
+  isLive(keyId: string): boolean {
+    return this.keys.has(keyId) && !this.revoked.has(keyId)
+  }
+
+  /** The owner name of a live (not revoked) key, from the key's SHA-256. */
+  ownerOf(keyHash: string): string | null {
+    return this.keyOf(keyHash)?.name ?? null
   }
 
   keyList(): KeyView[] {

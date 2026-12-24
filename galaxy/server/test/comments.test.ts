@@ -10,6 +10,7 @@ import {
   getInbox,
   json,
   keysUnder,
+  login,
   markComments,
   postComment,
   postReview,
@@ -18,6 +19,7 @@ import {
   seededStore,
   setup,
   taskState,
+  webRequest,
 } from './helpers'
 
 async function withTask() {
@@ -27,7 +29,7 @@ async function withTask() {
 }
 
 const comments = async (app: Awaited<ReturnType<typeof setup>>['app'], query = '') =>
-  json<Comment[]>(await app.request(`/api/tasks/t1/comments${query}`))
+  json<Comment[]>(await webRequest(app, `/api/tasks/t1/comments${query}`))
 
 describe('POST /api/tasks/:taskId/comments', () => {
   it('saves a draft comment as a new object and publishes comments.changed', async () => {
@@ -40,7 +42,7 @@ describe('POST /api/tasks/:taskId/comments', () => {
       doc: PRD,
       paragraphLine: 13,
       text: 'Say who the lead is.',
-      author: 'lead',
+      author: 'tom',
       createdAt: '2026-12-21T10:00:00.000Z',
       state: 'draft',
     }
@@ -49,6 +51,20 @@ describe('POST /api/tasks/:taskId/comments', () => {
       'tasks/t1/comments/04-prd-3d-artifact-viewer/2026-12-21T10-00-00-000Z-id-1.json',
     ])
     expect(published).toEqual([{ type: 'comments.changed', taskId: 't1', doc: PRD }])
+  })
+
+  it('takes the author from the session, not from the body', async () => {
+    const { app } = await withTask()
+    const alice = await login(app, ALICE_KEY)
+    const res = await postComment(app, 't1', { doc: PRD, paragraphLine: 3, text: 'mine', author: 'mallory' }, alice)
+    expect(res.status).toBe(201)
+    expect((await json<Comment>(res)).author).toBe('alice')
+    const tom = await postComment(app, 't1', { doc: PRD, paragraphLine: 4, text: 'his', author: 'not a valid name!' })
+    expect(tom.status).toBe(201)
+    expect((await comments(app)).map((c) => [c.text, c.author])).toEqual([
+      ['mine', 'alice'],
+      ['his', 'tom'],
+    ])
   })
 
   it('is append-only: a comment key that exists is never overwritten', async () => {
