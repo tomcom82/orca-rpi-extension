@@ -261,6 +261,32 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 aside p.hint { margin-top: 12px; }
 body.no-webgl #galaxy { display: none; }
 
+/* Signed in: the name and Sign out, top right. */
+.pill {
+  flex: none; padding: 5px 12px; border-radius: 16px; border: 1px solid var(--line); background: #ffffff10;
+  color: var(--fg); font: inherit; font-size: 12px; cursor: pointer;
+}
+.pill:hover { background: #ffffff1c; }
+header .me { flex: none; font-size: 12px; }
+
+/* Signed out: the login card, centred over the blurred galaxy (show-me-login-screen.html). */
+#login { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; pointer-events: auto; }
+#login .card {
+  width: 100%; max-width: 360px; background: #0b0d18f2; border: 1px solid var(--line); border-radius: 12px; padding: 22px;
+  animation: card-in .3s ease-out;
+}
+@keyframes card-in { from { transform: scale(.96); opacity: 0; } }
+#login h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+#login .hint { margin: 0 0 14px; }
+#login .hint.error { margin: 8px 0 0; }
+#login label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+#login input {
+  width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ready); background: #05060c; color: var(--fg);
+  font: 13px "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+#login input:focus { outline: none; box-shadow: 0 0 0 1px var(--ready); }
+#login button.primary { margin-top: 14px; }
+
 /* Toasts, as the mockup's: bottom centre, yellow edge. */
 .toasts {
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 5;

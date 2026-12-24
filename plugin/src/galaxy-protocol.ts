@@ -91,5 +91,8 @@ export type GalaxyEvent =
   | { type: 'comments.changed'; taskId: string; doc: string }
   | { type: 'start.changed'; taskId: string; start: StartView | null }
 
+/** `POST /api/login` and `GET /api/session`: whom the website session belongs to (a key name). */
+export type SessionView = { name: string }
+
 /** The body of every error response. */
 export type ErrorBody = { error: string }

@@ -20,7 +20,13 @@ export function seededStore(extra: Record<string, string> = {}): BlobStore {
   })
 }
 
-export async function setup(store: BlobStore = seededStore()) {
+/** Signs session cookies in tests. */
+export const TEST_SESSION_SECRET = 'test-session-secret'
+
+export async function setup(
+  store: BlobStore = seededStore(),
+  { secure = false, checkMs }: { secure?: boolean; checkMs?: number } = {},
+) {
   let clock = Date.parse('2026-12-21T10:00:00.000Z')
   let ids = 0
   const deps: Deps = {
@@ -29,6 +35,7 @@ export async function setup(store: BlobStore = seededStore()) {
     events: new EventHub(),
     now: () => new Date(clock),
     newId: () => `id-${++ids}`,
+    session: { secret: TEST_SESSION_SECRET, secure, checkMs },
   }
   const app = createApp(deps)
   const published: unknown[] = []
@@ -90,38 +97,66 @@ export function closeTask(app: App, taskId: string, key: string = TOM_KEY) {
   return app.request(`/api/tasks/${taskId}/close`, { method: 'POST', headers: runnerHeaders(key) })
 }
 
-export const PRD = '04-prd-3d-artifact-viewer.md'
-
-/** A website comment, as the reader posts it. */
-export function postComment(app: App, taskId: string, body: Record<string, unknown>) {
-  return app.request(`/api/tasks/${taskId}/comments`, {
+/** Signs in on the website with the key: `POST /api/login`. */
+export function postLogin(app: App, key: unknown) {
+  return app.request('/api/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ key }),
   })
+}
+
+/** The Cookie header a browser sends after signing in with the key. */
+export async function login(app: App, key: string = TOM_KEY): Promise<string> {
+  const res = await postLogin(app, key)
+  if (res.status !== 200) throw new Error(`login answered ${res.status}`)
+  const cookie = /^([^;]+)/.exec(res.headers.get('Set-Cookie') ?? '')?.[1]
+  if (!cookie) throw new Error('login set no cookie')
+  return cookie
+}
+
+export const PRD = '04-prd-3d-artifact-viewer.md'
+
+/** A website request with a session: the cookie given, or tom's from `login`. */
+export async function webRequest(app: App, path: string, init: RequestInit = {}, cookie?: string) {
+  const headers = new Headers(init.headers)
+  headers.set('Cookie', cookie ?? (await login(app)))
+  return app.request(path, { ...init, headers })
+}
+
+/** A website comment, as the reader posts it. */
+export function postComment(app: App, taskId: string, body: Record<string, unknown>, cookie?: string) {
+  return webRequest(
+    app,
+    `/api/tasks/${taskId}/comments`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    cookie,
+  )
 }
 
 /** Send review on the website. */
-export function postReview(app: App, taskId: string, doc: string) {
-  return app.request(`/api/tasks/${taskId}/reviews`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ doc }),
-  })
+export function postReview(app: App, taskId: string, doc: string, cookie?: string) {
+  return webRequest(
+    app,
+    `/api/tasks/${taskId}/reviews`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc }) },
+    cookie,
+  )
 }
 
-/** The lead editing a draft on the website. */
-export function editComment(app: App, taskId: string, commentId: string, text: unknown) {
-  return app.request(`/api/tasks/${taskId}/comments/${commentId}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
-  })
+/** Editing a draft on the website. */
+export function editComment(app: App, taskId: string, commentId: string, text: unknown, cookie?: string) {
+  return webRequest(
+    app,
+    `/api/tasks/${taskId}/comments/${commentId}`,
+    { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) },
+    cookie,
+  )
 }
 
-/** The lead deleting a draft on the website. */
-export function deleteComment(app: App, taskId: string, commentId: string) {
-  return app.request(`/api/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE' })
+/** Deleting a draft on the website. */
+export function deleteComment(app: App, taskId: string, commentId: string, cookie?: string) {
+  return webRequest(app, `/api/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE' }, cookie)
 }
 
 /** RPI Runner marking comments delivered or resolved. */

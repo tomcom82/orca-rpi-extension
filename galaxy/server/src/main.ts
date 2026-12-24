@@ -11,6 +11,14 @@ import { ensureBucket, s3ConfigFromEnv, s3Store } from './store'
 const KEY_RELOAD_MS = 15_000
 
 const port = Number(process.env.PORT || 8787)
+// Signs the website's session cookie; from galaxy/.env, so sessions survive a restart.
+const sessionSecret = process.env.SESSION_SECRET
+if (!sessionSecret) {
+  console.error('galaxy: set SESSION_SECRET in galaxy/.env (for example: openssl rand -base64 32)')
+  process.exit(1)
+}
+// Behind TLS only: a Secure cookie is never sent over plain HTTP.
+const sessionSecure = process.env.SESSION_SECURE === '1'
 const config = s3ConfigFromEnv()
 await waitForBucket()
 const store = s3Store(config)
@@ -23,6 +31,7 @@ const app = createApp({
   events: new EventHub(),
   now: () => new Date(),
   newId: () => randomUUID(),
+  session: { secret: sessionSecret, secure: sessionSecure },
   webRoot,
 })
 

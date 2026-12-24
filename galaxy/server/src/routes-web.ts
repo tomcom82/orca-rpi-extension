@@ -1,11 +1,12 @@
-// What the website reads, and the lead's comments. No login: docker-compose publishes the server on
-// 127.0.0.1 only, so only the demo machine reaches it. Comments,
-// reviews and markers are new objects, written once (putIfAbsent); nothing here overwrites or
-// removes an object: deleting a draft adds a `.deleted` marker.
+// What the website reads, and the comments of the person signed in. Every route needs a website
+// session (signed cookie); see routes-session.ts. Comments, reviews and markers are new objects,
+// written once (putIfAbsent); nothing here overwrites or removes an object: deleting a draft adds a
+// `.deleted` marker.
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { DOC_NAME_PATTERN, PHASE_ID_PATTERN, TASK_ID_PATTERN, type Comment, type Review, type StartView, type TaskView } from '@protocol'
 import type { Deps } from './app'
+import { readSession, sameOrigin, webAuth, type WebEnv } from './auth'
 import {
   COMMENT_ID_PATTERN,
   commentKey,
@@ -22,9 +23,6 @@ import {
 
 /** Longest comment accepted. */
 export const MAX_COMMENT_CHARS = 10_000
-/** Who wrote a comment when the website does not say: the demo has one reader, the lead. */
-const DEFAULT_AUTHOR = 'lead'
-const AUTHOR_PATTERN = /^[\p{L}\p{N} ._-]{1,64}$/u
 const TEXT_ERROR = `text must be 1 to ${MAX_COMMENT_CHARS} characters`
 
 /** The body's comment text, trimmed, or null when it is missing, empty or too long. */
@@ -33,8 +31,12 @@ function commentText(body: Record<string, unknown> | null): string | null {
   return text && text.length <= MAX_COMMENT_CHARS ? text : null
 }
 
-export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
-  const r = new Hono()
+export function webRoutes(deps: Deps): Hono<WebEnv> {
+  const { store, index, events, now, newId } = deps
+  const r = new Hono<WebEnv>()
+  // Per route, not r.use('*'): mounted under /api, a wildcard would answer every unknown /api path
+  // with 401 instead of 404, and RPI Runner reads a 401 as a revoked key.
+  const auth = webAuth(deps)
   const limit = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: 'body too large' }, 413),
@@ -54,9 +56,9 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
     return task
   }
 
-  r.get('/galaxy', (c) => c.json(index.projects()))
+  r.get('/galaxy', auth, (c) => c.json(index.projects()))
 
-  r.get('/tasks/:taskId/docs/:name', async (c) => {
+  r.get('/tasks/:taskId/docs/:name', auth, async (c) => {
     const { taskId, name } = c.req.param()
     if (!TASK_ID_PATTERN.test(taskId) || !DOC_NAME_PATTERN.test(name)) {
       return c.json({ error: 'bad task id or document name' }, 400)
@@ -68,7 +70,7 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
   })
 
   /** Comment[] with state, oldest first; `?doc=` narrows to one document. */
-  r.get('/tasks/:taskId/comments', (c) => {
+  r.get('/tasks/:taskId/comments', auth, (c) => {
     const taskId = c.req.param('taskId')
     if (!TASK_ID_PATTERN.test(taskId)) return c.json({ error: 'bad task id' }, 400)
     if (!index.task(taskId)) return c.json({ error: 'unknown task' }, 404)
@@ -78,21 +80,21 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
   })
 
   /** A paragraph comment: saved at once, as a draft until Send review. */
-  r.post('/tasks/:taskId/comments', limit, async (c) => {
+  r.post('/tasks/:taskId/comments', auth, sameOrigin, limit, async (c) => {
     const task = commentable(c, c.req.param('taskId'))
     if (task instanceof Response) return task
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     const doc = body?.doc
     const line = body?.paragraphLine
     const text = commentText(body)
-    const author = body?.author === undefined ? DEFAULT_AUTHOR : body.author
+    // The person signed in; an `author` in the body is ignored.
+    const author = c.get('person')
     if (typeof doc !== 'string' || !DOC_NAME_PATTERN.test(doc)) return c.json({ error: 'bad document name' }, 400)
     if (!task.docs.includes(doc)) return c.json({ error: 'unknown document' }, 404)
     if (typeof line !== 'number' || !Number.isInteger(line) || line < 1) {
       return c.json({ error: 'paragraphLine must be a line number from 1' }, 400)
     }
     if (!text) return c.json({ error: TEXT_ERROR }, 400)
-    if (typeof author !== 'string' || !AUTHOR_PATTERN.test(author)) return c.json({ error: 'bad author' }, 400)
 
     const at = now()
     const comment: CommentRecord = { id: newId(), doc, paragraphLine: line, text, author, createdAt: at.toISOString() }
@@ -106,7 +108,7 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
   })
 
   /** Send review: every draft comment of the document goes to RPI Runner as one review. */
-  r.post('/tasks/:taskId/reviews', limit, async (c) => {
+  r.post('/tasks/:taskId/reviews', auth, sameOrigin, limit, async (c) => {
     const task = commentable(c, c.req.param('taskId'))
     if (task instanceof Response) return task
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
@@ -151,7 +153,7 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
   }
 
   /** New text for a draft: a new `<time>-edit-<eid>.json`; the comment keeps its id and line. */
-  r.patch('/tasks/:taskId/comments/:commentId', limit, async (c) => {
+  r.patch('/tasks/:taskId/comments/:commentId', auth, sameOrigin, limit, async (c) => {
     const found = ownDraft(c, 'edited')
     if (found instanceof Response) return found
     const { task, comment } = found
@@ -174,7 +176,7 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
 
   /** Takes back a draft before Send review: adds `<cid>.deleted`; the comment object stays in the
    *  archive. */
-  r.delete('/tasks/:taskId/comments/:commentId', async (c) => {
+  r.delete('/tasks/:taskId/comments/:commentId', auth, sameOrigin, async (c) => {
     const found = ownDraft(c, 'deleted')
     if (found instanceof Response) return found
     const { task, comment } = found
@@ -189,7 +191,7 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
 
   /** Start <phase>: asks RPI Runner to start the task's next phase, as its Start button would. One
    *  request waits at a time; RPI Runner answers started, or refused with the reason. */
-  r.post('/tasks/:taskId/starts', limit, async (c) => {
+  r.post('/tasks/:taskId/starts', auth, sameOrigin, limit, async (c) => {
     const task = commentable(c, c.req.param('taskId'))
     if (task instanceof Response) return task
     const body = (await c.req.json().catch(() => null)) as { phase?: unknown } | null
@@ -215,7 +217,13 @@ export function webRoutes({ store, index, events, now, newId }: Deps): Hono {
     return c.json(view satisfies StartView | null, 201)
   })
 
-  r.get('/events', (c) => events.stream(c))
+  // The session is checked again while the stream is open, so revoking a key reaches an idle page.
+  r.get('/events', auth, (c) =>
+    events.stream(c, {
+      checkMs: deps.session.checkMs,
+      stillValid: async () => (await readSession(c, deps)) !== null,
+    }),
+  )
 
   return r
 }

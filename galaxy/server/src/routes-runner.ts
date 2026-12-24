@@ -14,6 +14,7 @@ export const MAX_BODY_BYTES = 2 * 1024 * 1024
 export function runnerRoutes({ store, index, events, now }: Deps): Hono<RunnerEnv> {
   const r = new Hono<RunnerEnv>()
   // Per route, not r.use('*'): mounted under /api, a wildcard would also guard the website's routes.
+  // The website guards its routes the same way (webAuth, in routes-web.ts).
   const auth = runnerAuth(store, index)
   const limit = bodyLimit({
     maxSize: MAX_BODY_BYTES,

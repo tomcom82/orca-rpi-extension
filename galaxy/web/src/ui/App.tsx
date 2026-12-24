@@ -1,14 +1,22 @@
-// The HTML overlay on the canvas: header with crumbs and legend, the side panel, in the planet
-// view the phase pie, the reader and the toasts. It renders from the same signals the scene follows.
+// The HTML overlay on the canvas: header with crumbs, legend and who is signed in, the side panel,
+// in the planet view the phase pie, the reader and the toasts. Signed out, only the login card.
+// It renders from the same signals the scene follows.
+import { logout } from '../api'
 import { COLORS } from '../palette'
 import { people, person, setPerson, visibleProjects } from '../people'
+import { me } from '../session'
 import { connection, flyby, flybyStatus, openGalaxy, openPlanet, openSystem, taskName, tasks, view } from '../state'
+import { Login } from './Login'
 import { PhasePie } from './PhasePie'
 import { Reader } from './Reader'
 import { SidePanel } from './SidePanel'
 import { Toasts } from './Toasts'
 
 export function App() {
+  const who = me.value
+  // Still asking the server who is signed in: draw nothing yet.
+  if (who === undefined) return null
+  if (who === null) return <Login />
   const v = view.value
   const task = v.mode === 'planet' ? tasks.value.get(v.taskId) : undefined
   return (
@@ -19,6 +27,10 @@ export function App() {
         <Legend />
         <PersonFilter />
         <FlybyButton />
+        <span class="who me">{who}</span>
+        <button type="button" class="pill" onClick={() => void logout()}>
+          Sign out
+        </button>
       </header>
       <FlybyHud />
       <div id="flat" class={task ? 'shown' : undefined}>
