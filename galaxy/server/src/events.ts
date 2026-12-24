@@ -48,9 +48,16 @@ export class EventHub {
       })
       const check = stillValid
         ? setInterval(() => {
-            void Promise.resolve(stillValid()).then((valid) => {
-              if (!valid && !stream.aborted) stream.abort()
-            })
+            // A check that throws ends this stream, never the server (an unhandled rejection would).
+            void Promise.resolve()
+              .then(stillValid)
+              .then(
+                (valid) => valid,
+                () => false,
+              )
+              .then((valid) => {
+                if (!valid && !stream.aborted) stream.abort()
+              })
           }, checkMs)
         : undefined
       try {

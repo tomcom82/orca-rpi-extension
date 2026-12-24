@@ -27,8 +27,8 @@ export type Deps = {
 
 export function createApp(deps: Deps): Hono {
   const app = new Hono()
-  // Order matters: runner routes, then sign-in, then the website's routes, whose /api/* session guard
-  // must not run for the first two (RPI Runner and the login form carry no session).
+  // Each group guards its own routes: runner routes take an API key, the website's routes a session,
+  // sign-in neither. An /api path none of them has gets 404, never 401.
   app.route('/api', runnerRoutes(deps))
   app.route('/api', sessionRoutes(deps))
   app.route('/api', webRoutes(deps))

@@ -34,10 +34,9 @@ function commentText(body: Record<string, unknown> | null): string | null {
 export function webRoutes(deps: Deps): Hono<WebEnv> {
   const { store, index, events, now, newId } = deps
   const r = new Hono<WebEnv>()
-  // Mounted under /api this is /api/*, so it also answers an unknown /api path with 401 before the
-  // 404 fallback. It never runs for runner or session routes: those mount first, and Hono stops at
-  // the first handler that answers.
-  r.use('*', webAuth(deps), sameOrigin)
+  // Per route, not r.use('*'): mounted under /api, a wildcard would answer every unknown /api path
+  // with 401 instead of 404, and RPI Runner reads a 401 as a revoked key.
+  const auth = webAuth(deps)
   const limit = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: 'body too large' }, 413),
@@ -57,9 +56,9 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
     return task
   }
 
-  r.get('/galaxy', (c) => c.json(index.projects()))
+  r.get('/galaxy', auth, (c) => c.json(index.projects()))
 
-  r.get('/tasks/:taskId/docs/:name', async (c) => {
+  r.get('/tasks/:taskId/docs/:name', auth, async (c) => {
     const { taskId, name } = c.req.param()
     if (!TASK_ID_PATTERN.test(taskId) || !DOC_NAME_PATTERN.test(name)) {
       return c.json({ error: 'bad task id or document name' }, 400)
@@ -71,7 +70,7 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
   })
 
   /** Comment[] with state, oldest first; `?doc=` narrows to one document. */
-  r.get('/tasks/:taskId/comments', (c) => {
+  r.get('/tasks/:taskId/comments', auth, (c) => {
     const taskId = c.req.param('taskId')
     if (!TASK_ID_PATTERN.test(taskId)) return c.json({ error: 'bad task id' }, 400)
     if (!index.task(taskId)) return c.json({ error: 'unknown task' }, 404)
@@ -81,7 +80,7 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
   })
 
   /** A paragraph comment: saved at once, as a draft until Send review. */
-  r.post('/tasks/:taskId/comments', limit, async (c) => {
+  r.post('/tasks/:taskId/comments', auth, sameOrigin, limit, async (c) => {
     const task = commentable(c, c.req.param('taskId'))
     if (task instanceof Response) return task
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
@@ -109,7 +108,7 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
   })
 
   /** Send review: every draft comment of the document goes to RPI Runner as one review. */
-  r.post('/tasks/:taskId/reviews', limit, async (c) => {
+  r.post('/tasks/:taskId/reviews', auth, sameOrigin, limit, async (c) => {
     const task = commentable(c, c.req.param('taskId'))
     if (task instanceof Response) return task
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
@@ -154,7 +153,7 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
   }
 
   /** New text for a draft: a new `<time>-edit-<eid>.json`; the comment keeps its id and line. */
-  r.patch('/tasks/:taskId/comments/:commentId', limit, async (c) => {
+  r.patch('/tasks/:taskId/comments/:commentId', auth, sameOrigin, limit, async (c) => {
     const found = ownDraft(c, 'edited')
     if (found instanceof Response) return found
     const { task, comment } = found
@@ -177,7 +176,7 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
 
   /** Takes back a draft before Send review: adds `<cid>.deleted`; the comment object stays in the
    *  archive. */
-  r.delete('/tasks/:taskId/comments/:commentId', async (c) => {
+  r.delete('/tasks/:taskId/comments/:commentId', auth, sameOrigin, async (c) => {
     const found = ownDraft(c, 'deleted')
     if (found instanceof Response) return found
     const { task, comment } = found
@@ -192,7 +191,7 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
 
   /** Start <phase>: asks RPI Runner to start the task's next phase, as its Start button would. One
    *  request waits at a time; RPI Runner answers started, or refused with the reason. */
-  r.post('/tasks/:taskId/starts', limit, async (c) => {
+  r.post('/tasks/:taskId/starts', auth, sameOrigin, limit, async (c) => {
     const task = commentable(c, c.req.param('taskId'))
     if (task instanceof Response) return task
     const body = (await c.req.json().catch(() => null)) as { phase?: unknown } | null
@@ -219,7 +218,7 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
   })
 
   // The session is checked again while the stream is open, so revoking a key reaches an idle page.
-  r.get('/events', (c) =>
+  r.get('/events', auth, (c) =>
     events.stream(c, {
       checkMs: deps.session.checkMs,
       stillValid: async () => (await readSession(c, deps)) !== null,

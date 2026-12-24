@@ -137,7 +137,7 @@ describe('website auth', () => {
     expect(posted.status).toBe(201)
   })
 
-  it('keeps the runner and sign-in routes free of the website guard (mount order)', async () => {
+  it('keeps the runner and sign-in routes free of the website guard', async () => {
     const { app } = await withTask()
     // No cookie: the runner routes answer with their own auth, sign-in works.
     expect((await app.request('/api/me', { headers: runnerHeaders() })).status).toBe(200)
@@ -150,10 +150,12 @@ describe('website auth', () => {
     expect((await app.request('/api/me')).status).toBe(426)
   })
 
-  it('answers an unknown /api path 401 without a session and 404 with one', async () => {
+  it('answers an unknown /api path 404, never 401, so RPI Runner does not read it as a revoked key', async () => {
     const { app } = await setup()
-    expect((await app.request('/api/nope')).status).toBe(401)
+    expect((await app.request('/api/nope')).status).toBe(404)
     expect((await webRequest(app, '/api/nope')).status).toBe(404)
+    // A route a newer RPI Runner might call, under a path the website also uses.
+    expect((await app.request('/api/tasks/t1/nope', { headers: runnerHeaders() })).status).toBe(404)
   })
 
   it('refuses a change sent from another site with 403', async () => {
