@@ -1,0 +1,14 @@
+# HTTPS for the galaxy: Caddy gets and renews the certificate for GALAXY_HOST itself (port 80 must
+# be reachable for the challenge). The server handles the login; Caddy only adds TLS.
+{$GALAXY_HOST} {
+	reverse_proxy server:8787 {
+		# /api/events is a server-sent event stream: pass each event on at once.
+		flush_interval -1
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+}

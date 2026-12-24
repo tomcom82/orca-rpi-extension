@@ -88,6 +88,44 @@ within about 10 s, as its own Start button would, or the panel says why it did n
 Other key commands: `npm run keys -- list` and `npm run keys -- revoke <name|keyId>`. A revoked
 key stops working within 15 s.
 
+## Host on Scaleway
+
+One small Instance runs the server behind [Caddy](https://caddyserver.com), which gets the HTTPS
+certificate; the data lives in Scaleway Object Storage. The files are in `deploy/`.
+
+```text
+browser, RPI Runner ── https ──▶ Caddy :443 ──▶ server :8787 ──▶ Object Storage (pl-waw)
+                                 └── Instance "galaxy", pl-waw-2 ──┘
+```
+
+| Part | Value |
+| --- | --- |
+| Instance | `galaxy`, STARDUST1-S (x86_64, 1 GB), Ubuntu 24.04, pl-waw-2, 151.115.73.93 |
+| Security group | inbound 22, 80, 443 and ICMP; everything else dropped |
+| DNS | `galaxy.artifact-foundry.nl` A → 151.115.73.93 |
+| Bucket | `artifact-foundry-galaxy`, pl-waw |
+| S3 key | IAM application `galaxy-server`: objects read/write, no delete. Expires around 2027-12-24: rotate it before then |
+
+Once, from `galaxy/deploy/`:
+
+```sh
+cp settings.example .env      # S3 key pair, and a new SESSION_SECRET (openssl rand -base64 32)
+./setup-instance.sh           # Docker and 1 GB swap on the Instance
+```
+
+Each deploy, from anywhere:
+
+```sh
+galaxy/deploy/deploy.sh       # build for linux/amd64 here, ship over ssh, docker compose up -d
+```
+
+The image is built on the Mac, not on the 1 GB Instance. `deploy.sh` also uploads `deploy/.env`, so
+change settings there and deploy again. Caddy keeps its certificates in the `caddy-data` volume.
+
+Keys live in the bucket, so make them from the Mac with the Scaleway settings, for example
+`set -a; source deploy/.env; set +a; npm run keys -- create --name <name>`. RPI Runner and the
+website then use `https://galaxy.artifact-foundry.nl`.
+
 ## Develop
 
 ```sh
