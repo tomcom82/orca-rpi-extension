@@ -1,8 +1,10 @@
 # Built from the repository root (see galaxy/docker-compose.yml): the server imports the API
 # contract from plugin/src/galaxy-protocol.ts, and the website also imports plugin/src/workflows.ts.
 
-# 1. The website: vite build → galaxy/web/dist.
-FROM node:24-alpine AS web
+# 1. The website: vite build → galaxy/web/dist. Static files, the same on every platform, so this
+# stage runs on the build machine's own platform: building for linux/amd64 on an arm64 Mac would
+# run npm under emulation, slowly, and there it skips Vite's native bundler (rolldown).
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web
 WORKDIR /repo/galaxy
 COPY galaxy/package.json galaxy/package-lock.json ./
 COPY galaxy/server/package.json server/
