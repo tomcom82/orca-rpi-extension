@@ -52,9 +52,14 @@ void main() {
   // Faculae: bright patches that show only near the limb.
   float faculae = smoothstep(0.6, 0.75, fbm(p * 7.0 + off + vec3(0.0, 9.0, 0.0), 3)) * edge;
   col *= 1.0 + 0.45 * faculae;
-  // Limb darkening: dimmer and redder towards the edge, a little hotter in the middle.
+  // Limb darkening: dimmer towards the edge, a little hotter in the middle, and deeper in the
+  // star's own colour there (its palette's darkest), so a blue star's rim turns deep blue, not grey.
   float limb = 1.0 - 0.5 * edge - 0.1 * edge * edge;
-  col *= vec3(limb, pow(limb, 1.2), pow(limb, 1.5)) * (1.0 + 0.08 * facing);
+  col *= limb * (1.0 + 0.08 * facing);
+  const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+  vec3 deep = uPal[0] / 255.0;
+  vec3 deepAsBright = min(deep * dot(col, LUMA) / max(dot(deep, LUMA), 1e-3), vec3(1.0));
+  col = mix(col, deepAsBright, 0.45 * edge);
   col += vec3(1.0, 0.94, 0.78) * uFlash * 0.5;
   gl_FragColor = vec4(col, 1.0);
 }
