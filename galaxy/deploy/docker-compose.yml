@@ -2,13 +2,13 @@
 # server, which stores in Scaleway Object Storage. No local S3, and the server's port is not
 # published: only Caddy reaches it.
 #
-# deploy.sh copies this file, the Caddyfile and deploy/.env to /opt/galaxy on the Instance and loads
-# the server image built on the Mac; it never builds here.
+# deploy.sh copies this file, the Caddyfile and deploy/.env to /opt/galaxy on the Instance and pulls
+# the server image it built on the Mac and pushed to the registry; it never builds here.
 name: galaxy
 
 services:
   server:
-    image: galaxy-server:latest
+    image: rg.pl-waw.scw.cloud/artifact-foundry/galaxy-server:latest
     env_file: .env
     environment:
       PORT: "8787"

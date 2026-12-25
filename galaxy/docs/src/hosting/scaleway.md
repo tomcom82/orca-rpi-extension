@@ -15,8 +15,9 @@ browser, RPI Runner ── https ──▶ Caddy :443 ──▶ server :8787 ─
 | Security group | Inbound 22, 80, 443 and ICMP. Drop everything else. Port 80 must be open for Caddy's certificate challenge. |
 | DNS | An A record for your host name pointing at the Instance's public IP. |
 | Bucket | An Object Storage bucket in the same region as the Instance. |
-| S3 key | An IAM application with object read and write, and no delete. The galaxy never deletes. Note when the key expires and rotate it before then. |
-| Your machine | Docker that can build `linux/amd64` images, and SSH access as root to the Instance. The image is built here, not on the 1 GB Instance. |
+| S3 key | An IAM application with object read and write, and no delete. The galaxy never deletes. Give it `ContainerRegistryReadOnly` too, so the Instance can pull the image with the same key. Note when the key expires and rotate it before then. |
+| Container Registry | A private namespace in the Instance's region, such as `rg.pl-waw.scw.cloud/artifact-foundry`. Pulls within a region are free; private storage costs about €0.027 per GB a month. |
+| Your machine | Docker that can build `linux/amd64` images, the `scw` CLI logged in to the project (it logs Docker in to push), and SSH access as root to the Instance. The image is built here, not on the 1 GB Instance. |
 
 ## Files in `galaxy/deploy/`
 
@@ -24,7 +25,7 @@ browser, RPI Runner ── https ──▶ Caddy :443 ──▶ server :8787 ─
 | --- | --- |
 | `settings.example` | Template for `deploy/.env`. |
 | `setup-instance.sh` | One-time setup: Docker, the Compose plugin and 1 GB swap on the Instance. |
-| `deploy.sh` | Builds the image for `linux/amd64`, ships it over SSH and restarts the galaxy. |
+| `deploy.sh` | Builds the image for `linux/amd64`, pushes it to the registry and has the Instance pull it and restart the galaxy. |
 | `docker-compose.yml` | The `server` (no published port) and `caddy` (80, 443, 443/udp) services. |
 | `Caddyfile` | HTTPS for `GALAXY_HOST`, a reverse proxy to `server:8787`, and security headers. |
 
@@ -65,14 +66,17 @@ From anywhere in the repository:
 galaxy/deploy/deploy.sh root@<instance-ip>
 ```
 
-You can also set `GALAXY_SSH=root@<instance-ip>` instead of passing the host. The script:
+You can also set `GALAXY_SSH=root@<instance-ip>` instead of passing the host, and `GALAXY_REGISTRY` for another registry than `rg.pl-waw.scw.cloud/artifact-foundry`. The script:
 
 1. checks `deploy/.env`,
-2. builds `galaxy-server:latest` for `linux/amd64` on your machine (website, docs and server),
-3. pipes the image over SSH into `docker load` on the Instance,
+2. builds `<registry>/galaxy-server` for `linux/amd64` on your machine (website, docs and server), tagged with the commit (`-dirty` with uncommitted changes) and `latest`,
+3. logs Docker in with `scw registry login` and pushes both tags; only layers the registry lacks are sent,
 4. copies `docker-compose.yml`, `Caddyfile` and `.env` to `/opt/galaxy` (`.env` with mode 600),
-5. runs `docker compose up -d --remove-orphans` and prunes old images,
-6. prints `https://<GALAXY_HOST>`.
+5. logs the Instance in to the registry with the key from `.env` (`S3_SECRET_ACCESS_KEY`, read-only there),
+6. runs `docker compose pull server` and `docker compose up -d --remove-orphans`, and prunes old images,
+7. prints `https://<GALAXY_HOST>` and the tag.
+
+The first deploy sends the whole image once, about 70 MB. After that a code change moves a few MB, so a deploy takes a minute or two. To roll back, point the `server` image in `docker-compose.yml` on the Instance at an older commit's tag and run `docker compose up -d`.
 
 To change a setting, edit `deploy/.env` and deploy again.
 
