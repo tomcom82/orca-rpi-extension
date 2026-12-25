@@ -4,13 +4,15 @@
   "type": "module",
   "workspaces": [
     "server",
-    "web"
+    "web",
+    "docs"
   ],
   "scripts": {
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p scripts",
     "build": "npm run build --workspaces --if-present",
     "dev": "concurrently --kill-others-on-fail --names server,web --prefix-colors cyan,magenta \"npm run dev -w server\" \"npm run dev -w web\"",
+    "docs": "npm run dev -w docs",
     "keys": "npm run keys -w server --",
     "demo-review": "tsx scripts/demo-review.ts"
   },

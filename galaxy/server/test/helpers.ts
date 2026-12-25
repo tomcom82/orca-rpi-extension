@@ -25,7 +25,12 @@ export const TEST_SESSION_SECRET = 'test-session-secret'
 
 export async function setup(
   store: BlobStore = seededStore(),
-  { secure = false, checkMs }: { secure?: boolean; checkMs?: number } = {},
+  {
+    secure = false,
+    checkMs,
+    webRoot,
+    docsRoot,
+  }: { secure?: boolean; checkMs?: number; webRoot?: string; docsRoot?: string } = {},
 ) {
   let clock = Date.parse('2026-12-21T10:00:00.000Z')
   let ids = 0
@@ -36,6 +41,8 @@ export async function setup(
     now: () => new Date(clock),
     newId: () => `id-${++ids}`,
     session: { secret: TEST_SESSION_SECRET, secure, checkMs },
+    webRoot,
+    docsRoot,
   }
   const app = createApp(deps)
   const published: unknown[] = []
