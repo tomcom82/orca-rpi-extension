@@ -19,6 +19,7 @@ import {
   Sprite,
   SpriteMaterial,
   Vector3,
+  Vector4,
 } from 'three'
 import type { TaskView } from '@protocol'
 import { COLORS, hashString, planetLook, type PlanetKind } from '../palette'
@@ -133,6 +134,8 @@ export function planetMaterial(kind: PlanetKind, palette: [number, number, numbe
       uWet: { value: air.wet ? 1 : 0 },
       uAtmo: { value: air.color },
       uAtmoStrength: { value: air.strength },
+      uAurora: { value: 0 },
+      uImpact: { value: new Vector4(0, 1, 0, 0) },
     },
     vertexShader: bodyVert,
     fragmentShader: planetFragment(kind),
@@ -145,6 +148,7 @@ function atmosphereMaterial(body: ShaderMaterial): ShaderMaterial {
     uniforms: {
       uLight: body.uniforms.uLight!,
       uAtmo: body.uniforms.uAtmo!,
+      uAurora: body.uniforms.uAurora!,
       uStrength: { value: body.uniforms.uAtmoStrength!.value as number },
       uEdge: { value: Math.sqrt(1 - 1 / ATMOSPHERE_SCALE ** 2) },
     },
@@ -323,6 +327,26 @@ export class Planet {
     this.material.uniforms.uSpin!.value = spin
     ;(this.material.uniforms.uLight!.value as Vector3).copy(light)
     lightInSurface(light, this.body, spin, this.material.uniforms.uLightObj!.value as Vector3)
+  }
+
+  /** Sky events: 0..1 of a solar storm's aurora round the poles and in the air. */
+  aurora(amount: number): void {
+    this.material.uniforms.uAurora!.value = amount
+  }
+
+  /** Sky events: a meteor's impact glowing at `world` (a point on or near the surface), `heat`
+   *  0..1. The spot stays where it hit as the planet turns. */
+  impact(world: Vector3 | null, heat: number): void {
+    const u = this.material.uniforms.uImpact!.value as Vector4
+    if (world) {
+      const at = lightInSurface(world, this.body, this.material.uniforms.uSpin!.value as number, new Vector3())
+      u.set(at.x, at.y, at.z, heat)
+    } else u.w = heat
+  }
+
+  /** The planet's centre in world space. */
+  worldPosition(target = new Vector3()): Vector3 {
+    return this.group.getWorldPosition(target)
   }
 
   /** 0..1: how hot the surface glows while it falls into the star. */

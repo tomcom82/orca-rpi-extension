@@ -37,6 +37,8 @@ import {
   type ProjectView,
 } from '../state'
 import { visibleProjects } from '../people'
+import { type SkyEventId, skyEventRequest, skyEventView, type SkyView } from '../skyEvents'
+import { SkyEvents } from './events'
 import {
   currentStar,
   ellipseRoute,
@@ -53,7 +55,7 @@ import { buildGalaxy, type Galaxy } from './galaxy'
 import { Orb } from './orb'
 import { ORBITS, type Pick3D } from './planet'
 import { Quality } from './quality'
-import { HDR_BUFFER, postProcess } from './post'
+import { HDR_BUFFER, type Lens, postProcess } from './post'
 import { StarSystem, SUN_RADIUS } from './sun'
 import { Supernova } from './supernova'
 import { FORM_SECONDS, formedAt, now, spriteColor, uDetail, uForm, uPixelRatio, uPointScale, uTime } from './uniforms'
@@ -109,7 +111,7 @@ type Handoff = { pos: Vector3; look: Vector3; fov: number; t0: number; seconds: 
 export class GalaxyScene {
   private readonly renderer: WebGLRenderer
   /** Frees the bloom and roll-off (post.ts). */
-  private readonly stopPost: () => void
+  private readonly post: { stop: () => void; lens: Lens | null }
   private readonly camera = new PerspectiveCamera(50, 1, 1, 10000)
   private readonly scene = new Scene()
   private readonly galaxy: Galaxy
@@ -136,6 +138,20 @@ export class GalaxyScene {
   private last = 0
   /** Steps the picture down when frames run slow (quality.ts). */
   private readonly quality = new Quality()
+  /** Sky events, random and from the menu (events/). */
+  private readonly events = new SkyEvents(() => ({
+    scene: this.scene,
+    disc: this.galaxy.disc,
+    galaxy: this.galaxy,
+    camera: this.camera,
+    renderer: this.renderer,
+    lens: this.post.lens,
+    system: this.eventSystem ? (this.systems.get(this.eventSystem) ?? null) : null,
+    systems: [...this.systems.values()],
+  }))
+  /** The system that system events play in: the one in view once the camera has settled there. */
+  private eventSystem: string | null = null
+  private readonly reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
   /** When the galaxy started forming (the first frame), in seconds. */
   private formStart: number | null = null
   /** The core sprites' full opacity and size, which the forming galaxy grows them to. */
@@ -155,7 +171,7 @@ export class GalaxyScene {
   ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', ...HDR_BUFFER })
     this.renderer.outputColorSpace = SRGBColorSpace
-    this.stopPost = postProcess(this.renderer, BACKGROUND)
+    this.post = postProcess(this.renderer, BACKGROUND)
     this.labels = new Labels(labelRoot)
 
     this.galaxy = buildGalaxy()
@@ -192,6 +208,12 @@ export class GalaxyScene {
       effect(() => this.syncSystems(visibleProjects.value, closing.value, dying.value)),
       // The header button: take off, or stop and glide back.
       effect(() => (flyby.value ? this.takeOff() : this.land(false))),
+      // The event menu: fly to where the event plays (out of a flyby, into a system or back out to
+      // the galaxy) and play it once the camera has settled there.
+      effect(() => {
+        const request = skyEventRequest.value
+        if (request) this.playEvent(request.id)
+      }),
     )
     const loop = (ms: number) => {
       this.frame(ms / 1000)
@@ -199,6 +221,35 @@ export class GalaxyScene {
     }
     this.frameId = requestAnimationFrame(loop)
     return () => this.stop()
+  }
+
+  /** Plays a sky event from the menu, flying to its view first when needed. A system event from
+   *  the galaxy goes to the system last looked at, or the one with the most tasks. */
+  private playEvent(id: SkyEventId): void {
+    if (flyby.peek()) flyby.value = false
+    const v = view.peek()
+    if (skyEventView(id) === 'galaxy') {
+      if (v.mode !== 'galaxy') openGalaxy()
+    } else if (v.mode !== 'system') {
+      const projects = visibleProjects.peek()
+      const project =
+        v.mode !== 'galaxy' ? v.project
+        : this.focus && this.systems.has(this.focus) ? this.focus
+        : [...projects].sort((a, b) => b.tasks.length - a.tasks.length)[0]?.name
+      if (!project) return
+      openSystem(project)
+    }
+    this.events.request(id)
+  }
+
+  /** Which kind of sky event fits the screen right now: the galaxy view or a system's, once the
+   *  camera has settled there; none during a flyby or its glide back, or in the planet view. */
+  private eventView(): SkyView | null {
+    if (this.fly || this.handoff) return null
+    const v = view.peek()
+    if (v.mode === 'galaxy' && this.zoom < 0.02) return 'galaxy'
+    if (v.mode === 'system' && this.zoom > 0.98 && this.systems.has(v.project)) return 'system'
+    return null
   }
 
   /** Pinch (trackpad, Safari gesture or two fingers) and wheel zoom; double-click resets it. Answers
@@ -458,7 +509,8 @@ export class GalaxyScene {
     this.systems.clear()
     for (const nova of this.supernovae.splice(0)) nova.dispose()
     this.labels.clear()
-    this.stopPost()
+    this.events.stopAll()
+    this.post.stop()
     this.renderer.dispose()
   }
 
@@ -591,11 +643,26 @@ export class GalaxyScene {
       this.supernovae.splice(i, 1)
     }
     this.camera.updateMatrixWorld()
+    this.updateEvents(t)
     // No star labels over the orb, nor on the way from the outro into the last star's system: at
     // the end of that the zoom hides them anyway.
     const stars = this.fly ? starLabels(t - this.fly.flightT0, this.fly.route.duration) : this.handoff?.landed ? 0 : 1
     this.placeLabels(this.fly ? null : this.focus ? this.systems.get(this.focus) ?? null : null, e, stars)
     this.renderer.render(this.scene, this.camera)
+  }
+
+  /** Sky events: system events end when their system is left (or the flyby takes off); galaxy
+   *  events play on over the zoom, but none start until the camera has settled. */
+  private updateEvents(t: number): void {
+    const v = view.peek()
+    const system = v.mode === 'system' && !this.fly ? v.project : null
+    if (system !== this.eventSystem) {
+      this.events.stopAll('system')
+      this.eventSystem = system
+    }
+    if (this.fly) this.events.stopAll('galaxy')
+    const quiet = v.mode === 'reader' || document.hidden || !!this.reducedMotion?.matches || uForm.value < 1
+    this.events.update(t, { view: this.eventView(), quiet })
   }
 
   /** The galaxy forming on page load: the core ignites with a flash, the shaders sweep the stars,

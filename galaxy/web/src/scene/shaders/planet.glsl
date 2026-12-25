@@ -5,12 +5,17 @@
 // - a glint of the sun on seas and ice, a satin sheen on gas;
 // - a warm band along the terminator and a haze of the atmosphere's colour towards the limb,
 //   brighter on the day side; the sun-coloured rim stays, fainter;
-// - glowing cracks stay bright on the night side, and city lights show only there.
+// - glowing cracks stay bright on the night side, and city lights show only there;
+// - sky events: aurora round the poles when a solar storm hits, and the glow of a meteor's impact.
 uniform vec3 uLight;
 uniform vec3 uGlow;
 uniform float uHeat;
 uniform vec3 uAtmo;
 uniform float uAtmoStrength;
+/** 0..1: a solar storm's aurora. */
+uniform float uAurora;
+/** Where a meteor hit, in the surface's frame (vObj), and how hot the spot still is (0..1). */
+uniform vec4 uImpact;
 
 varying vec3 vNormalW;
 varying vec3 vWorld;
@@ -63,6 +68,23 @@ void main() {
   // The thin rim of the sun's colour.
   float rim = pow(1.0 - facing, 3.0);
   colour += uGlow * rim * (0.06 + 0.22 * max(0.0, sunward));
+
+  // Aurora: flickering curtains in an oval round each pole, strongest on the night side.
+  if (uAurora > 0.0) {
+    vec3 p = normalize(vObj);
+    float oval = exp(-pow((abs(p.y) - 0.82) / 0.07, 2.0));
+    float curtains = fbm(vec3(p.x * 7.0, p.z * 7.0, uTime * 0.6), 3);
+    float glow = oval * smoothstep(0.4, 0.75, curtains) * uAurora * (0.5 + 0.9 * (1.0 - daylight));
+    colour += mix(vec3(0.25, 1.0, 0.5), vec3(0.7, 0.35, 1.0), smoothstep(0.82, 0.95, abs(p.y))) * glow * 1.4;
+  }
+  // A meteor's impact: a white-hot spot cooling to orange, with a glowing ring of thrown-out rock.
+  if (uImpact.w > 0.0) {
+    float d = distance(normalize(vObj), uImpact.xyz);
+    float spot = smoothstep(0.09, 0.0, d);
+    float ring = exp(-pow((d - 0.12 * (1.6 - uImpact.w)) / 0.025, 2.0)) * 0.6;
+    vec3 hot = mix(vec3(1.0, 0.35, 0.08), vec3(1.0, 0.95, 0.8), uImpact.w * uImpact.w);
+    colour += hot * (spot + ring) * uImpact.w * 2.0;
+  }
 
   // Falling into the star: the surface heats up.
   colour = mix(colour, uGlow * 1.2 + vec3(0.25), uHeat * 0.6);
