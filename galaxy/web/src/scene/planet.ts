@@ -5,6 +5,7 @@
 // worktree is working, a bright worker moon races around it with a fading comet trail.
 import {
   AdditiveBlending,
+  BackSide,
   BufferAttribute,
   BufferGeometry,
   Color,
@@ -23,6 +24,8 @@ import type { TaskView } from '@protocol'
 import { COLORS, hashString, planetLook, type PlanetKind } from '../palette'
 import { statusOf, type TaskStatus } from '../state'
 import { display } from './post'
+import atmosphereFrag from './shaders/atmosphere.frag?raw'
+import atmosphereVert from './shaders/atmosphere.vert?raw'
 import bodyVert from './shaders/body.vert?raw'
 import gasFrag from './shaders/gas.frag?raw'
 import iceFrag from './shaders/ice.frag?raw'
@@ -31,7 +34,7 @@ import noise from './shaders/noise.glsl?raw'
 import planetLight from './shaders/planet.glsl?raw'
 import rockFrag from './shaders/rock.frag?raw'
 import { glowTexture, ringTexture } from './textures'
-import { shaderColor, spriteColor, uTime } from './uniforms'
+import { shaderColor, spriteColor, uDetail, uTime } from './uniforms'
 
 /** What a click on a 3D object means; kept in `userData.pick` of the hit meshes. */
 export type Pick3D =
@@ -39,8 +42,11 @@ export type Pick3D =
   | { kind: 'sun'; project: string }
   | { kind: 'planet'; project: string; taskId: string }
 
-const bodyGeometry = new SphereGeometry(1, 48, 32)
+const bodyGeometry = new SphereGeometry(1, 64, 48)
 const hitGeometry = new SphereGeometry(1, 10, 8)
+/** The atmosphere shell, in body radii. */
+const ATMOSPHERE_SCALE = 1.12
+const atmosphereGeometry = new SphereGeometry(1, 48, 32)
 const hitMaterial = new MeshBasicMaterial({ visible: false })
 /** Orbit radius per age ring: this week, last week, older. */
 export const ORBITS = [30, 47, 64] as const
@@ -66,33 +72,98 @@ export function moonAt(t: number, radius: number, tilt: number, out = new Vector
 
 const SURFACES: Record<PlanetKind, string> = { gas: gasFrag, rock: rockFrag, lava: lavaFrag, ice: iceFrag }
 
+/** What a kind's `surface()` fills in, for the lighting in planet.glsl. */
+const SURFACE_STRUCT = /* glsl */ `
+struct Surface {
+  vec3 col;       // colour, 0..255
+  float emissive; // 0..1: glows by itself (lava cracks)
+  float height;   // relief, in body radii
+  float gloss;    // 0..1: how strongly the sun glints off it
+  float shine;    // the glint's tightness (Blinn-Phong exponent)
+  vec3 night;     // light of its own on the night side (cities), 0..1
+  float cloud;    // 0..1: cloud cover
+};`
+
 /** One compiled program per kind: the materials differ only in uniforms. */
 function planetFragment(kind: PlanetKind): string {
   return [
     'uniform vec3 uPal[4];',
     'uniform float uOff;',
     'uniform float uTime;',
+    'uniform float uWet;',
+    'uniform vec3 uLightObj;',
     'varying vec3 vObj;',
     noise,
+    SURFACE_STRUCT,
     SURFACES[kind],
     planetLight,
   ].join('\n')
 }
 
+/** The air around a planet: its colour (display values) and how much of it there is. A rocky world
+ *  is wet when its lowlands are blue: seas that glint, a blue sky and city lights. */
+export function atmosphereOf(kind: PlanetKind, palette: [number, number, number][]): { color: Vector3; strength: number; wet: boolean } {
+  const [low, , light] = palette
+  const wet = kind === 'rock' && low![2] > low![0]
+  switch (kind) {
+    case 'rock':
+      return wet ? { color: new Vector3(0.4, 0.65, 1), strength: 1, wet } : { color: new Vector3(0.85, 0.55, 0.35), strength: 0.55, wet }
+    case 'gas':
+      return { color: new Vector3(light![0] / 255, light![1] / 255, light![2] / 255), strength: 0.75, wet }
+    case 'ice':
+      return { color: new Vector3(0.65, 0.85, 1), strength: 0.45, wet }
+    case 'lava':
+      return { color: new Vector3(1, 0.42, 0.18), strength: 0.6, wet }
+  }
+}
+
 export function planetMaterial(kind: PlanetKind, palette: [number, number, number][], offset: number, glow: Color): ShaderMaterial {
+  const air = atmosphereOf(kind, palette)
   return new ShaderMaterial({
     uniforms: {
       uPal: { value: palette.map(([r, g, b]) => new Vector3(r, g, b)) },
       uOff: { value: offset },
       uTime,
+      uDetail,
       uSpin: { value: 0 },
       uLight: { value: new Vector3() },
+      uLightObj: { value: new Vector3(1, 0, 0) },
       uGlow: { value: glow.clone() },
       uHeat: { value: 0 },
+      uWet: { value: air.wet ? 1 : 0 },
+      uAtmo: { value: air.color },
+      uAtmoStrength: { value: air.strength },
     },
     vertexShader: bodyVert,
     fragmentShader: planetFragment(kind),
   })
+}
+
+/** The shell of air past the planet's edge; shares the body's light position. */
+function atmosphereMaterial(body: ShaderMaterial): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: {
+      uLight: body.uniforms.uLight!,
+      uAtmo: body.uniforms.uAtmo!,
+      uStrength: { value: body.uniforms.uAtmoStrength!.value as number },
+      uEdge: { value: Math.sqrt(1 - 1 / ATMOSPHERE_SCALE ** 2) },
+    },
+    vertexShader: atmosphereVert,
+    fragmentShader: atmosphereFrag,
+    side: BackSide,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+  })
+}
+
+/** `light` (world) as a direction in the surface's own frame (body.vert's vObj): into the body's
+ *  local space, then turned by the spin as the shader turns the surface. */
+export function lightInSurface(light: Vector3, body: Mesh, spin: number, out: Vector3): Vector3 {
+  body.updateWorldMatrix(true, false)
+  const local = body.worldToLocal(out.copy(light)).normalize()
+  const c = Math.cos(spin), s = Math.sin(spin)
+  return out.set(c * local.x - s * local.z, local.y, s * local.x + c * local.z)
 }
 
 export class Planet {
@@ -102,6 +173,8 @@ export class Planet {
   readonly hit: Mesh
   private readonly body: Mesh
   private readonly material: ShaderMaterial
+  private readonly air: Mesh<SphereGeometry, ShaderMaterial>
+  private readonly airStrength: number
   private readonly halo: Sprite
   private readonly glow: Sprite
   private readonly spin: number
@@ -136,6 +209,10 @@ export class Planet {
     this.body.scale.setScalar(this.radius)
     tilt.add(this.body)
     this.group.add(tilt)
+    this.air = new Mesh(atmosphereGeometry, atmosphereMaterial(this.material))
+    this.air.scale.setScalar(this.radius * ATMOSPHERE_SCALE)
+    this.airStrength = this.air.material.uniforms.uStrength!.value as number
+    this.group.add(this.air)
 
     this.halo = new Sprite(display(new SpriteMaterial({ map: ringTexture(), transparent: true, depthWrite: false, blending: AdditiveBlending })))
     this.group.add(this.halo)
@@ -242,19 +319,24 @@ export class Planet {
 
   /** Spins the surface and points its light at the sun. */
   turn(t: number, light: Vector3): void {
-    this.material.uniforms.uSpin!.value = t * this.spin
+    const spin = t * this.spin
+    this.material.uniforms.uSpin!.value = spin
     ;(this.material.uniforms.uLight!.value as Vector3).copy(light)
+    lightInSurface(light, this.body, spin, this.material.uniforms.uLightObj!.value as Vector3)
   }
 
   /** 0..1: how hot the surface glows while it falls into the star. */
   heat(amount: number): void {
     this.material.uniforms.uHeat!.value = amount
+    // The air burns off first.
+    this.air.material.uniforms.uStrength!.value = this.airStrength * Math.max(0, 1 - amount * 2)
     this.halo.visible = amount === 0
     ;(this.glow.material as SpriteMaterial).opacity = 0.3 + amount * 0.5
   }
 
   dispose(): void {
     this.material.dispose()
+    this.air.material.dispose()
     ;(this.halo.material as SpriteMaterial).dispose()
     ;(this.glow.material as SpriteMaterial).dispose()
     ;(this.moon.material as SpriteMaterial).dispose()

@@ -52,10 +52,11 @@ import {
 import { buildGalaxy, type Galaxy } from './galaxy'
 import { Orb } from './orb'
 import { ORBITS, type Pick3D } from './planet'
+import { Quality } from './quality'
 import { HDR_BUFFER, postProcess } from './post'
 import { StarSystem, SUN_RADIUS } from './sun'
 import { Supernova } from './supernova'
-import { FORM_SECONDS, formedAt, now, spriteColor, uForm, uPixelRatio, uPointScale, uTime } from './uniforms'
+import { FORM_SECONDS, formedAt, now, spriteColor, uDetail, uForm, uPixelRatio, uPointScale, uTime } from './uniforms'
 import { GALAXY_ZOOM, restRig, SYSTEM_ZOOM, wheelFactor, zoomAbout, type ZoomRig } from './zoom'
 
 /** Empty space: almost black, a little blue. */
@@ -133,6 +134,8 @@ export class GalaxyScene {
   /** Touch points on the canvas, for a two-finger pinch. */
   private readonly touches = new Map<number, { x: number; y: number }>()
   private last = 0
+  /** Steps the picture down when frames run slow (quality.ts). */
+  private readonly quality = new Quality()
   /** When the galaxy started forming (the first frame), in seconds. */
   private formStart: number | null = null
   /** The core sprites' full opacity and size, which the forming galaxy grows them to. */
@@ -503,7 +506,9 @@ export class GalaxyScene {
   private resize(): void {
     this.width = innerWidth
     this.height = innerHeight
-    const dpr = Math.min(2, devicePixelRatio || 1)
+    const { maxPixelRatio, detail } = this.quality.current
+    const dpr = Math.min(maxPixelRatio, devicePixelRatio || 1)
+    uDetail.value = detail
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(this.width, this.height, false)
     this.camera.aspect = this.width / this.height
@@ -518,8 +523,10 @@ export class GalaxyScene {
   }
 
   private frame(t: number): void {
-    const dt = Math.min(0.1, Math.max(0, t - this.last))
+    const gap = t - this.last
+    const dt = Math.min(0.1, Math.max(0, gap))
     this.last = t
+    if (this.quality.frame(gap)) this.resize()
     uTime.value = t
     this.form(t)
     this.galaxy.disc.rotation.y = t * 0.02

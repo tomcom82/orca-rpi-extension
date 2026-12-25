@@ -1,22 +1,69 @@
 // The planet's light, after its kind's `surface()`: lit only by its own sun (the mockup's
-// max(.05, n·l)), glowing cracks stay bright on the night side, and a thin rim of the sun's colour.
+// max(.05, n·l)). On top of that:
+// - relief: the surface's height tilts the normal (bump mapping from screen-space derivatives, no
+//   extra noise lookups), so mountains, crust and fractures catch the light near the terminator;
+// - a glint of the sun on seas and ice, a satin sheen on gas;
+// - a warm band along the terminator and a haze of the atmosphere's colour towards the limb,
+//   brighter on the day side; the sun-coloured rim stays, fainter;
+// - glowing cracks stay bright on the night side, and city lights show only there.
 uniform vec3 uLight;
 uniform vec3 uGlow;
 uniform float uHeat;
+uniform vec3 uAtmo;
+uniform float uAtmoStrength;
 
 varying vec3 vNormalW;
 varying vec3 vWorld;
+varying float vScale;
+
+/** The normal tilted by `height` (in body radii) over the surface at `pos` (in body radii). */
+vec3 bumped(vec3 pos, vec3 n, float height) {
+  vec3 dpdx = dFdx(pos), dpdy = dFdy(pos);
+  float dhdx = dFdx(height), dhdy = dFdy(height);
+  vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
+  float det = dot(dpdx, r1);
+  vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
+  return normalize(abs(det) * n - grad);
+}
 
 void main() {
-  float emissive = 0.0;
-  vec3 col = surface(normalize(vObj), emissive) / 255.0;
-  vec3 n = normalize(vNormalW);
+  Surface s = Surface(vec3(0.0), 0.0, 0.0, 0.0, 1.0, vec3(0.0), 0.0);
+  surface(normalize(vObj), s);
+  vec3 col = s.col / 255.0;
+
+  vec3 n0 = normalize(vNormalW);
+  vec3 n = bumped(vWorld / vScale, n0, s.height);
   vec3 l = normalize(uLight - vWorld);
   vec3 v = normalize(cameraPosition - vWorld);
-  float lit = max(0.05, dot(n, l));
-  vec3 colour = col * max(lit, emissive);
-  float rim = pow(1.0 - max(0.0, dot(n, v)), 3.0);
-  colour += uGlow * rim * (0.12 + 0.35 * max(0.0, dot(n, l)));
+  float sunward = dot(n0, l);
+  // Relief cannot light what faces away from the sun.
+  float daylight = smoothstep(-0.06, 0.12, sunward);
+  float diffuse = max(0.0, dot(n, l)) * daylight;
+  float lit = max(0.05, diffuse);
+  vec3 colour = col * max(lit, s.emissive);
+
+  // A warmer band where the light comes in low, through more air.
+  float low = exp(-pow((sunward - 0.06) / 0.14, 2.0)) * daylight;
+  colour *= mix(vec3(1.0), vec3(1.0, 0.66, 0.45), low * 0.55 * uAtmoStrength);
+
+  // The sun on wet or icy ground: Blinn-Phong, stronger at grazing angles.
+  vec3 halfway = normalize(l + v);
+  float facing = max(0.0, dot(n0, v));
+  float fresnel = 0.35 + 0.65 * pow(1.0 - facing, 5.0);
+  float spec = pow(max(0.0, dot(n, halfway)), s.shine) * s.gloss * fresnel * daylight;
+  colour += mix(uGlow, vec3(1.0), 0.65) * spec * (s.shine > 50.0 ? 1.6 : 0.6);
+
+  // City lights fade in past the terminator.
+  colour += s.night * (1.0 - smoothstep(-0.12, 0.08, sunward));
+
+  // The atmosphere seen edge-on, lit on the day side.
+  float limb = pow(1.0 - facing, 2.5);
+  float airLight = smoothstep(-0.3, 0.6, sunward);
+  colour = mix(colour, uAtmo * (0.12 + 1.1 * airLight), limb * 0.65 * uAtmoStrength);
+  // The thin rim of the sun's colour.
+  float rim = pow(1.0 - facing, 3.0);
+  colour += uGlow * rim * (0.06 + 0.22 * max(0.0, sunward));
+
   // Falling into the star: the surface heats up.
   colour = mix(colour, uGlow * 1.2 + vec3(0.25), uHeat * 0.6);
   gl_FragColor = vec4(colour, 1.0);
