@@ -1,7 +1,8 @@
 // The galaxy backdrop, ported from the mockup: an imperfect swirl of seeded points (uneven arms, a
 // short spur, a bar, star-forming knots, a warp and gaps), a glowing core, the glow along the arms,
 // dark dust lanes on their inner edge, a dark nebula, and layered coloured nebulae. Built once; the
-// scene turns it slowly. The blobs are instanced billboards: one draw call per layer.
+// scene turns it slowly. The blobs are instanced billboards: one draw call per layer. The nebulae
+// and the dark nebula are torn into clouds by a noise texture (nebula.ts, shaders/nebula.frag).
 import {
   AdditiveBlending,
   BufferAttribute,
@@ -18,12 +19,17 @@ import {
   Sprite,
   SpriteMaterial,
   type Blending,
+  type IUniform,
+  Vector4,
   Vector3,
 } from 'three'
 import { hashString } from '../palette'
 import { display } from './post'
 import glowFrag from './shaders/glow.frag?raw'
 import glowVert from './shaders/glow.vert?raw'
+import nebulaFrag from './shaders/nebula.frag?raw'
+import nebulaVert from './shaders/nebula.vert?raw'
+import { nebulaTexture } from './nebula'
 import { glowTexture } from './textures'
 import { uForm, uTime } from './uniforms'
 
@@ -170,7 +176,12 @@ export function pointMaterial(swirl = false): ShaderMaterial {
 
 // ---------- blobs: instanced soft billboards ----------
 
-type BlobLayer = { blending: Blending; mid: number; pulse: number; order: number }
+/** `cloud`: shaped by the nebula texture (nebula.frag) instead of plain round glows; `glowing`
+ *  gas gets filaments, dust lanes and hot cores, a dark cloud only the ragged shape. */
+type BlobLayer = { blending: Blending; mid: number; pulse: number; order: number; cloud?: 'glowing' | 'dark' }
+
+/** World units per repeat of the nebula texture. */
+const NEBULA_TILE = 640
 
 class BlobField {
   readonly centers: number[] = []
@@ -197,10 +208,20 @@ class BlobField {
     geometry.setAttribute('aTint', new InstancedBufferAttribute(new Float32Array(this.tints), 4))
     geometry.setAttribute('aPhase', new InstancedBufferAttribute(new Float32Array(this.phases), 1))
     geometry.instanceCount = this.sizes.length
+    const cloud: Record<string, IUniform> = layer.cloud
+      ? {
+          uNoise: { value: nebulaTexture() },
+          uTile: { value: NEBULA_TILE },
+          uGlowing: { value: layer.cloud === 'glowing' ? 1 : 0 },
+          // A nebula storm (sky event): centre x, z and radius on the disc, strength; the ripple's front.
+          uStorm: { value: new Vector4(0, 0, 1, 0) },
+          uStormFront: { value: 0 },
+        }
+      : {}
     const material = new ShaderMaterial({
-      uniforms: { uTime, uForm, uPulse: { value: layer.pulse }, uMid: { value: layer.mid }, uOpacity: { value: 1 } },
-      vertexShader: glowVert,
-      fragmentShader: glowFrag,
+      uniforms: { uTime, uForm, uPulse: { value: layer.pulse }, uMid: { value: layer.mid }, uOpacity: { value: 1 }, ...cloud },
+      vertexShader: layer.cloud ? nebulaVert : glowVert,
+      fragmentShader: layer.cloud ? nebulaFrag : glowFrag,
       transparent: true,
       depthWrite: false,
       blending: layer.blending,
@@ -229,6 +250,26 @@ export type Galaxy = {
   blobs: ShaderMaterial[]
   /** The core glow and its haze, which ignite first when the galaxy forms. */
   core: Sprite[]
+  /** The star-forming knots on the arms, in the disc's frame (sky event: star birth). */
+  knots: { at: Vector3; pink: boolean }[]
+}
+
+/** The coloured nebulae: where each sits on the disc and its two colours. */
+export const NEBULAE = [
+  { x: -540, z: -250, c: ['255,70,160', '120,60,255'] },
+  { x: 480, z: -400, c: ['60,180,255', '40,255,200'] },
+  { x: 360, z: 460, c: ['150,90,255', '255,90,140'] },
+  { x: -430, z: 470, c: ['255,140,60', '255,70,90'] },
+] as const
+
+/** A random point on one of the three long arms, in the disc's frame, between `rmin` and the
+ *  arm's end: where a star could be. */
+export function armPoint(random: () => number = Math.random, rmin = 140): Vector3 {
+  const arm = ARMS[Math.floor(random() * 3)]!
+  const r = rmin + random() * (arm.rmax * 0.9 - rmin)
+  const a = armAngle(arm, r) + (random() - 0.5) * 0.12
+  const x = Math.cos(a) * r * 1.07, z = Math.sin(a) * r * 0.95
+  return new Vector3(x, warp(x, z), z)
 }
 
 export function buildGalaxy(seed = 7): Galaxy {
@@ -266,9 +307,11 @@ export function buildGalaxy(seed = 7): Galaxy {
     cloud.add(Math.cos(a) * r, (rnd() - 0.5) * 120, Math.sin(a) * r, rnd() + 0.3, 220, 0.3, 0.85, 0.1 + rnd() * 0.3)
   }
   // Star-forming knots: pink and blue clumps on the arms.
+  const knots: { at: Vector3; pink: boolean }[] = []
   for (let n = 0; n < 34; n++) {
     const arm = pickArm(), r = 70 + rnd() * arm.rmax * 0.85, a = armAngle(arm, r) + (rnd() - 0.5) * 0.2
     const cx = Math.cos(a) * r * 1.07, cz = Math.sin(a) * r * 0.95, pink = rnd() < 0.55, count = 10 + rnd() * 30
+    knots.push({ at: new Vector3(cx, warp(cx, cz), cz), pink })
     for (let i = 0; i < count; i++) {
       cloud.add(cx + (rnd() - 0.5) * 18, warp(cx, cz), cz + (rnd() - 0.5) * 18, rnd() * 1.6 + 0.6, pink ? 330 : 200, pink ? 0.9 : 1, pink ? 0.75 : 0.82, 0.4 + rnd() * 0.5)
     }
@@ -301,12 +344,6 @@ export function buildGalaxy(seed = 7): Galaxy {
   // Nebulae, layered: the mockup's seven coloured blobs each, plus broad faint veils behind and a
   // few small bright knots in front, at different heights so they part as the camera moves.
   const nebulae = new BlobField()
-  const NEBULAE = [
-    { x: -540, z: -250, c: ['255,70,160', '120,60,255'] },
-    { x: 480, z: -400, c: ['60,180,255', '40,255,200'] },
-    { x: 360, z: 460, c: ['150,90,255', '255,90,140'] },
-    { x: -430, z: 470, c: ['255,140,60', '255,70,90'] },
-  ]
   for (const n of NEBULAE) {
     for (let i = 0; i < 7; i++) {
       const dx = (rnd() - 0.5) * 320, dz = (rnd() - 0.5) * 220, r = 70 + rnd() * 190, a = 0.05 + rnd() * 0.09, ph = rnd() * 6
@@ -342,10 +379,10 @@ export function buildGalaxy(seed = 7): Galaxy {
   disc.add(haze, core)
 
   const layers = [
-    nebulae.build({ blending: AdditiveBlending, mid: 0.35, pulse: 0.06, order: ORDER.nebulae }),
+    nebulae.build({ blending: AdditiveBlending, mid: 0.35, pulse: 0.06, order: ORDER.nebulae, cloud: 'glowing' }),
     armGlow.build({ blending: AdditiveBlending, mid: 0.4, pulse: 0, order: ORDER.armGlow }),
     dust.build({ blending: NormalBlending, mid: 1, pulse: 0, order: ORDER.dust }),
-    darkNebula.build({ blending: NormalBlending, mid: 0.4, pulse: 0, order: ORDER.darkNebula }),
+    darkNebula.build({ blending: NormalBlending, mid: 0.4, pulse: 0, order: ORDER.darkNebula, cloud: 'dark' }),
   ]
   for (const layer of layers) disc.add(layer.mesh)
 
@@ -359,7 +396,7 @@ export function buildGalaxy(seed = 7): Galaxy {
   const skyPoints = sky.build(skyMaterial)
   skyPoints.renderOrder = -1
 
-  return { disc, sky: skyPoints, materials: [discMaterial, skyMaterial], blobs: layers.map((l) => l.material), core: [core, haze] }
+  return { disc, sky: skyPoints, materials: [discMaterial, skyMaterial], blobs: layers.map((l) => l.material), core: [core, haze], knots }
 }
 
 export function glowSprite(color: Color, opacity: number, size: number, at: Vector3): Sprite {
