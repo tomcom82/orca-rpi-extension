@@ -7,6 +7,8 @@ uniform vec3 uLight;
 uniform vec3 uAtmo;
 uniform float uStrength;
 uniform float uEdge;
+/** 0..1: a solar storm's aurora lights the air green and violet. */
+uniform float uAurora;
 
 varying vec3 vNormalW;
 varying vec3 vWorld;
@@ -23,5 +25,6 @@ void main() {
   float day = smoothstep(-0.35, 0.5, sunward);
   float sunset = exp(-pow((sunward + 0.05) / 0.2, 2.0));
   vec3 colour = uAtmo * (0.05 + 0.95 * day) + vec3(1.0, 0.45, 0.2) * sunset * 0.45;
-  gl_FragColor = vec4(colour * glow * uStrength * 0.75, 1.0);
+  colour = colour * uStrength * 0.75 + mix(vec3(0.25, 1.0, 0.5), vec3(0.7, 0.35, 1.0), abs(side.y)) * uAurora * 0.9;
+  gl_FragColor = vec4(colour * glow, 1.0);
 }

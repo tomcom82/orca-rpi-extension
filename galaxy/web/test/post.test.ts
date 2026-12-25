@@ -8,6 +8,7 @@ import {
   ShaderLib,
   ShaderMaterial,
   SpriteMaterial,
+  Vector2,
   Vector3,
   type WebGLRenderer,
 } from 'three'
@@ -102,18 +103,26 @@ describe('postProcess', () => {
     return { renderer, told }
   }
 
-  it('turns display values to light, blooms, then rolls off; the background goes in as a display value', () => {
+  it('turns display values to light, lenses (when on), blooms, then rolls off; the background goes in as a display value', () => {
     for (const extension of ['EXT_color_buffer_float', 'EXT_color_buffer_half_float']) {
       const { renderer, told } = stub([extension])
-      const stop = postProcess(renderer, 0x03040a)
+      const { stop, lens } = postProcess(renderer, 0x03040a)
 
       expect(told.effects).toHaveLength(1)
-      const [toLight, bloom, rollOff] = told.effects[0] as [ShaderPass, UnrealBloomPass, ShaderPass]
+      const [toLight, lensPass, bloom, rollOff] = told.effects[0] as [ShaderPass, ShaderPass, UnrealBloomPass, ShaderPass]
       expect(toLight.material.name).toBe('ToLight')
+      expect(lensPass.material.name).toBe('Lens')
       expect(bloom).toBeInstanceOf(UnrealBloomPass)
       expect(rollOff.material.name).toBe('RollOff')
-      // The bloom adds to the picture it is given; the other two write a new one.
-      expect([toLight.needsSwap, bloom.needsSwap, rollOff.needsSwap]).toEqual([true, false, true])
+      // The bloom adds to the picture it is given; the others write a new one.
+      expect([toLight.needsSwap, lensPass.needsSwap, bloom.needsSwap, rollOff.needsSwap]).toEqual([true, true, false, true])
+      // The lens is skipped until a black hole switches it on, and again after.
+      expect(lensPass.enabled).toBe(false)
+      lens!.set(new Vector2(0.4, 0.6), 0.05, 1, 16 / 9)
+      expect(lensPass.enabled).toBe(true)
+      expect(lensPass.uniforms.uRadius!.value).toBe(0.05)
+      lens!.set(new Vector2(0.4, 0.6), 0.05, 0, 16 / 9)
+      expect(lensPass.enabled).toBe(false)
 
       // The numbers of #03040a as they are, not converted to light.
       expect(told.background).toHaveLength(1)
@@ -122,14 +131,14 @@ describe('postProcess', () => {
       expect(told.background[0]!.b).toBeCloseTo(10 / 255, 6)
 
       stop()
-      expect(told.effects).toEqual([[toLight, bloom, rollOff], null])
+      expect(told.effects).toEqual([[toLight, lensPass, bloom, rollOff], null])
     }
   })
 
   it('sizes the bloom’s blurs with the picture', () => {
     const { renderer, told } = stub(['EXT_color_buffer_float'])
     postProcess(renderer, 0x000000)
-    const bloom = (told.effects[0] as UnrealBloomPass[])[1]!
+    const bloom = (told.effects[0] as UnrealBloomPass[])[2]!
     const shares = () => bloom.compositeMaterial.uniforms.bloomFactors!.value as number[]
     bloom.setSize(1280, 720)
     expect(shares()).toEqual(bloomShares(720))
@@ -141,7 +150,8 @@ describe('postProcess', () => {
 
   it('leaves the scene on the canvas as it was where buffers cannot hold more than white', () => {
     const { renderer, told } = stub([])
-    const stop = postProcess(renderer, 0x03040a)
+    const { stop, lens } = postProcess(renderer, 0x03040a)
+    expect(lens).toBeNull()
     expect(told.effects).toEqual([])
     expect(told.background.map((color) => color.getHex())).toEqual([0x03040a])
     stop()

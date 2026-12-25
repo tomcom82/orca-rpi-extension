@@ -109,14 +109,46 @@ const ROLL_OFF = /* glsl */ `
     gl_FragColor = vec4(min(light, rolled), texel.a);
   }`
 
+/** A black hole's lens over the picture (the sky event): light bent round a dark disc into a
+ *  bright ring. Off (and skipped) until `set` is given a strength above 0. `center` is in 0..1 of
+ *  the view, `radius` (the dark disc's) in shares of the view's height. */
+export type Lens = { set(center: Vector2, radius: number, strength: number, aspect: number): void }
+
+/** Thin-lens bending: a point seen at distance r from the hole shows what lies at r - θ²/r, so
+ *  the stars behind crowd into a ring round it; inside the horizon nothing comes back. Before the
+ *  bloom, so the ring of light it gathers glows. */
+const LENS = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 uCenter;
+  uniform float uRadius;
+  uniform float uStrength;
+  uniform float uAspect;
+  varying vec2 vUv;
+  void main() {
+    vec2 d = vUv - uCenter;
+    d.x *= uAspect;
+    float r = length(d);
+    vec2 dir = d / max(r, 1e-5);
+    float einstein = uRadius * 2.6;
+    float bend = einstein * einstein / max(r, uRadius * 0.6) * uStrength;
+    vec2 seen = d - dir * bend;
+    seen.x /= uAspect;
+    vec4 light = texture2D(tDiffuse, uCenter + seen);
+    float horizon = 1.0 - smoothstep(uRadius * 0.96, uRadius * 1.04, r);
+    // The photon ring: a thin bright circle just outside the horizon.
+    float ring = exp(-pow((r - uRadius * 1.25) / (uRadius * 0.07), 2.0));
+    light.rgb = light.rgb * (1.0 - horizon * uStrength) + vec3(1.0, 0.86, 0.66) * ring * 1.6 * uStrength;
+    gl_FragColor = light;
+  }`
+
 /** Draws `background` behind the scene, and blooms and rolls off what the renderer draws. A GPU
  *  whose buffers cannot hold more than white gets the scene straight on the canvas, clipped as
- *  before. Answers a function that frees it all. */
-export function postProcess(renderer: WebGLRenderer, background: ColorRepresentation): () => void {
+ *  before, and no lens. Answers a function that frees it all, and the lens. */
+export function postProcess(renderer: WebGLRenderer, background: ColorRepresentation): { stop: () => void; lens: Lens | null } {
   const holdsMoreThanWhite = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float')
   if (!holdsMoreThanWhite) {
     renderer.setClearColor(background, 1)
-    return () => {}
+    return { stop: () => {}, lens: null }
   }
   // The buffer takes numbers as they are: the background's display values, not its light.
   renderer.setClearColor(new Color(background).convertLinearToSRGB(), 1)
@@ -126,6 +158,13 @@ export function postProcess(renderer: WebGLRenderer, background: ColorRepresenta
     vertexShader: WHOLE_VIEW,
     fragmentShader: TO_LIGHT,
   })
+  const lensPass = new ShaderPass({
+    name: 'Lens',
+    uniforms: { tDiffuse: { value: null }, uCenter: { value: new Vector2(0.5, 0.5) }, uRadius: { value: 0 }, uStrength: { value: 0 }, uAspect: { value: 1 } },
+    vertexShader: WHOLE_VIEW,
+    fragmentShader: LENS,
+  })
+  lensPass.enabled = false
   const bloom = new Bloom()
   const rollOff = new ShaderPass({
     name: 'RollOff',
@@ -133,10 +172,23 @@ export function postProcess(renderer: WebGLRenderer, background: ColorRepresenta
     vertexShader: WHOLE_VIEW,
     fragmentShader: ROLL_OFF,
   })
-  const passes = [toLight, bloom, rollOff]
+  const passes = [toLight, lensPass, bloom, rollOff]
   renderer.setEffects(passes)
-  return () => {
-    renderer.setEffects(null)
-    for (const pass of passes) pass.dispose()
+  const lens: Lens = {
+    set(center, radius, strength, aspect) {
+      const u = lensPass.uniforms
+      ;(u.uCenter!.value as Vector2).copy(center)
+      u.uRadius!.value = radius
+      u.uStrength!.value = strength
+      u.uAspect!.value = aspect
+      lensPass.enabled = strength > 0
+    },
+  }
+  return {
+    stop: () => {
+      renderer.setEffects(null)
+      for (const pass of passes) pass.dispose()
+    },
+    lens,
   }
 }

@@ -157,7 +157,7 @@ const CROUCH = 0.9
 /** After the jump the camera looks this far down the way the orb went. */
 const FOLLOW = 240
 
-const leapAt = (tau: number) => (tau <= 0 ? 0 : Math.min(LEAP.most, LEAP.reach * (tau / LEAP.seconds) ** 3))
+export const leapAt = (tau: number) => (tau <= 0 ? 0 : Math.min(LEAP.most, LEAP.reach * (tau / LEAP.seconds) ** 3))
 
 /** The camera's way round the orb, as seen from the orb's middle, in two moves. Clear of the hull
  *  all the way.

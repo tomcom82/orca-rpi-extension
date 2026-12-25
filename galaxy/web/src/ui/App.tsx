@@ -4,7 +4,9 @@
 import { logout } from '../api'
 import { COLORS } from '../palette'
 import { people, person, setPerson, visibleProjects } from '../people'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { me } from '../session'
+import { requestSkyEvent, SKY_EVENTS, type SkyEventId, type SkyView } from '../skyEvents'
 import { connection, flyby, flybyStatus, openGalaxy, openPlanet, openSystem, taskName, tasks, view } from '../state'
 import { Login } from './Login'
 import { PhasePie } from './PhasePie'
@@ -70,21 +72,84 @@ function PersonFilter() {
   )
 }
 
-/** Top right: fly past every star in first person, or stop and glide back. */
+/** Top right: fly past every star in first person, or stop and glide back. Its ▾ opens a menu of
+ *  sky events to play now (skyEvents.ts); a system event needs a star to fly to. */
 function FlybyButton() {
   const on = flyby.value
   const none = visibleProjects.value.length === 0
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    addEventListener('pointerdown', onDown)
+    addEventListener('keydown', onKey)
+    return () => {
+      removeEventListener('pointerdown', onDown)
+      removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const play = (id: SkyEventId) => {
+    setOpen(false)
+    requestSkyEvent(id)
+  }
+  const group = (view: SkyView, title: string) => (
+    <>
+      <li class="menuhead" role="presentation">
+        {title}
+      </li>
+      {SKY_EVENTS.filter((e) => e.view === view).map((e) => (
+        <li key={e.id} role="none">
+          <button
+            type="button"
+            role="menuitem"
+            disabled={view === 'system' && none}
+            title={view === 'system' && none ? 'No star systems yet' : undefined}
+            onClick={() => play(e.id)}
+          >
+            {e.name}
+          </button>
+        </li>
+      ))}
+    </>
+  )
   return (
-    <button
-      type="button"
-      class={on ? 'flybtn on' : 'flybtn'}
-      aria-pressed={on}
-      disabled={!on && none}
-      title={on ? 'Stop the flyby (Esc)' : none ? 'No stars to fly past yet' : 'Fly past every star, ending at the last one'}
-      onClick={() => (flyby.value = !on)}
-    >
-      {on ? '■ Stop flyby' : '✈ Flyby'}
-    </button>
+    <div class={on ? 'flysplit on' : 'flysplit'} ref={root}>
+      <button
+        type="button"
+        class={on ? 'flybtn on' : 'flybtn'}
+        aria-pressed={on}
+        disabled={!on && none}
+        title={on ? 'Stop the flyby (Esc)' : none ? 'No stars to fly past yet' : 'Fly past every star, ending at the last one'}
+        onClick={() => (flyby.value = !on)}
+      >
+        {on ? '■ Stop flyby' : '✈ Flyby'}
+      </button>
+      {!on && (
+        <button
+          type="button"
+          class="flybtn caret"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label="Play a sky event"
+          title="Play a sky event"
+          onClick={() => setOpen(!open)}
+        >
+          ▾
+        </button>
+      )}
+      {open && !on && (
+        <ul class="flymenu" role="menu" aria-label="Sky events">
+          {group('galaxy', 'Galaxy')}
+          {group('system', 'Star system')}
+        </ul>
+      )}
+    </div>
   )
 }
 
