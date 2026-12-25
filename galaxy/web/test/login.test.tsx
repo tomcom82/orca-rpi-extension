@@ -92,6 +92,14 @@ describe('the login card', () => {
     expect(root.querySelector('#login')).toBeNull()
     expect(root.querySelector('header .who')?.textContent).toBe('tom')
   })
+
+  it('links to the setup guide for someone without a key', () => {
+    me.value = null
+    act(() => render(<Login />, root))
+    const link = root.querySelector('#login a') as HTMLAnchorElement
+    expect(link.textContent).toBe('Read the setup guide')
+    expect(link.getAttribute('href')).toBe('/docs/getting-started.html')
+  })
 })
 
 describe('the app and the session', () => {
@@ -114,6 +122,15 @@ describe('the app and the session', () => {
     expect(root.querySelector('#login')).toBeNull()
     expect(root.querySelector('header .who')?.textContent).toBe('tom')
     expect(root.querySelector('header button.pill')?.textContent).toBe('Sign out')
+  })
+
+  it('links to the docs from the header, in a new tab', () => {
+    act(() => render(<App />, root))
+    const link = root.querySelector('header a.pill') as HTMLAnchorElement
+    expect(link.textContent).toBe('Docs')
+    expect(link.getAttribute('href')).toBe('/docs/')
+    expect(link.target).toBe('_blank')
+    expect(link.rel).toBe('noopener')
   })
 
   it('signs out: calls /api/logout and shows the card', async () => {

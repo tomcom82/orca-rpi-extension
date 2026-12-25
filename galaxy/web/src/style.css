@@ -267,6 +267,8 @@ body.no-webgl #galaxy { display: none; }
   color: var(--fg); font: inherit; font-size: 12px; cursor: pointer;
 }
 .pill:hover { background: #ffffff1c; }
+/* The Docs link in the header: an anchor drawn like the Sign out button beside it. */
+a.pill { display: inline-block; line-height: normal; text-decoration: none; }
 header .me { flex: none; font-size: 12px; }
 
 /* Signed out: the login card, centred over the blurred galaxy (show-me-login-screen.html). */
@@ -286,6 +288,7 @@ header .me { flex: none; font-size: 12px; }
 }
 #login input:focus { outline: none; box-shadow: 0 0 0 1px var(--ready); }
 #login button.primary { margin-top: 14px; }
+#login .hint.setup { margin: 14px 0 0; text-align: center; }
 
 /* Toasts, as the mockup's: bottom centre, yellow edge. */
 .toasts {

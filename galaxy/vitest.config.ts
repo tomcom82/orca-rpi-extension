@@ -24,6 +24,10 @@ export default defineConfig({
         extends: true,
         test: { name: 'web', include: ['web/test/**/*.test.{ts,tsx}'], environment: 'jsdom' },
       },
+      {
+        extends: true,
+        test: { name: 'docs', include: ['docs/test/**/*.test.ts'], environment: 'node' },
+      },
     ],
   },
 })

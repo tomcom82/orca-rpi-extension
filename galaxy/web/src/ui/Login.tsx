@@ -40,6 +40,9 @@ export function Login() {
         <button type="submit" class="primary" disabled={waiting}>
           {waiting ? 'Signing in…' : 'Sign in'}
         </button>
+        <p class="hint setup">
+          Need a key? <a href="/docs/getting-started.html">Read the setup guide</a>
+        </p>
       </form>
     </div>
   )

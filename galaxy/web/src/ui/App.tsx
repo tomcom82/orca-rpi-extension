@@ -27,6 +27,9 @@ export function App() {
         <Legend />
         <PersonFilter />
         <FlybyButton />
+        <a class="pill" href="/docs/" target="_blank" rel="noopener">
+          Docs
+        </a>
         <span class="who me">{who}</span>
         <button type="button" class="pill" onClick={() => void logout()}>
           Sign out

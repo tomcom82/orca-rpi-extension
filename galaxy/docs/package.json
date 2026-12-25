@@ -1,0 +1,18 @@
+{
+  "name": "@galaxy/docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The docs site for RPI Runner and the galaxy: VitePress, built to dist/, served by the server at /docs.",
+  "scripts": {
+    "dev": "vitepress dev --port 5174",
+    "build": "vitepress build",
+    "preview": "vitepress preview",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "mermaid": "^11.17.2",
+    "vitepress": "^1.6.4",
+    "vitepress-plugin-mermaid": "^2.0.17"
+  }
+}
