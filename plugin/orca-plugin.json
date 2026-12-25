@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "rpi-runner",
   "name": "RPI Runner",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Pick a workflow such as RPI and start its next phase in a new agent chat with one press, or let it advance on its own.",
   "engines": {
     "orca": ">=1.4.259"

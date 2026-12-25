@@ -53,7 +53,7 @@ body.flying .people { opacity: 0; pointer-events: none; }
 #app header, #app aside, #flat.shown, #reader { pointer-events: auto; }
 
 header {
-  position: fixed; inset: 0 0 auto 0; display: flex; gap: 16px; align-items: center; padding: 12px 20px; z-index: 3;
+  position: fixed; inset: 0 0 auto 0; display: flex; gap: 16px; align-items: center; padding: 12px 20px; z-index: 5;
   background: linear-gradient(#03040ae0, #03040a00);
 }
 header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .04em; }
