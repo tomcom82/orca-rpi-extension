@@ -26,6 +26,7 @@ import {
   endClosing,
   endDying,
   flyby,
+  flybyRings,
   flybyStatus,
   fps,
   openGalaxy,
@@ -635,8 +636,8 @@ export class GalaxyScene {
     this.galaxy.materials[0]!.uniforms.uOpacity!.value = dim
     for (const material of this.galaxy.blobs) material.uniforms.uOpacity!.value = dim
 
-    // The flyby shows clean stars and planets: no status rings, no worker moons.
-    const clean = !!this.fly
+    // The flyby shows clean stars and planets: no status rings, no worker moons, unless R put them back.
+    const clean = !!this.fly && !flybyRings.peek()
     for (const [name, system] of [...this.systems]) {
       for (const id of system.update(t, system === focused ? e : 0, this.camera.position, clean)) endClosing(id)
       if (system.readyToExplode(t)) {

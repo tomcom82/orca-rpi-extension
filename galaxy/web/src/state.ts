@@ -36,6 +36,9 @@ export const flybyStatus = signal<{
 export const fps = signal<number | null>(null)
 /** The F key shows and hides the fps readout. Not saved: a reload hides it. */
 export const showFps = signal(false)
+/** The flyby hides the status rings and worker moons; the R key brings them back, or hides them
+ *  again. Not saved: every flyby starts clean. */
+export const flybyRings = signal(false)
 export const connection = signal<Connection>('connecting')
 /** Everyone connected, as the server last sent it (you included); empty while the stream is down. */
 export const online = signal<readonly PresenceView[]>([])

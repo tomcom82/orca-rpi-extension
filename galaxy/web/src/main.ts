@@ -5,7 +5,7 @@ import { loadGalaxy, openEvents, whoAmI } from './api'
 import { startRouter } from './router'
 import { GalaxyScene } from './scene/scene'
 import { me } from './session'
-import { back, flyby, setGalaxy, showFps, view } from './state'
+import { back, flyby, flybyRings, setGalaxy, showFps, view } from './state'
 import { App } from './ui/App'
 import './style.css'
 
@@ -30,6 +30,8 @@ effect(() => {
 })
 effect(() => {
   document.body.classList.toggle('flying', flyby.value)
+  // Every flyby starts clean, whatever R was left at.
+  if (flyby.value) flybyRings.value = false
 })
 
 addEventListener('keydown', (e) => {
@@ -39,6 +41,11 @@ addEventListener('keydown', (e) => {
   // F shows or hides the fps readout; Cmd+F and the like stay the browser's.
   if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     showFps.value = !showFps.value
+    return
+  }
+  // R shows or hides the status rings during a flyby.
+  if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    flybyRings.value = !flybyRings.value
     return
   }
   // Escape stops a flyby first.
