@@ -11,5 +11,10 @@
 !galaxy/web/vite.config.ts
 !galaxy/web/tsconfig.json
 !galaxy/web/src
+!galaxy/docs/package.json
+!galaxy/docs/tsconfig.json
+!galaxy/docs/.vitepress
+galaxy/docs/.vitepress/cache
+!galaxy/docs/src
 !plugin/src/galaxy-protocol.ts
 !plugin/src/workflows.ts

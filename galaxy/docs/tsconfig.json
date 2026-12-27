@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node", "vitepress/client"],
+    // plugin/src/workflows.ts (shared with RPI Runner) is written without this flag.
+    "noUncheckedIndexedAccess": false
+  },
+  "include": [".vitepress/*.ts", ".vitepress/theme/**/*.ts", "src/**/*.ts", "test"]
+}

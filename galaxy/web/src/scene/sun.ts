@@ -31,7 +31,7 @@ import noise from './shaders/noise.glsl?raw'
 import sunFrag from './shaders/sun.frag?raw'
 import { SpiralIn } from './spiral-in'
 import { ringTexture } from './textures'
-import { shaderColor, spriteColor, uTime } from './uniforms'
+import { shaderColor, spriteColor, uDetail, uTime } from './uniforms'
 
 export const SUN_RADIUS = 9
 /** After its last planet fell in, a dying star waits this long before it explodes (the mockup
@@ -50,6 +50,7 @@ const sunHitGeometry = new SphereGeometry(SUN_RADIUS * 1.15, 16, 12)
 const hitMaterial = new MeshBasicMaterial({ visible: false })
 
 const sunFragment = `${noise}\n${sunFrag}`
+const coronaFragment = `${noise}\n${coronaFrag}`
 
 /** The sun's surface: the mockup's sunTexture in a fragment shader. `seed` shifts the noise. */
 export function sunMaterial(look: StarLook, seed: number): ShaderMaterial {
@@ -60,6 +61,7 @@ export function sunMaterial(look: StarLook, seed: number): ShaderMaterial {
       uTime,
       uSpin: { value: 0 },
       uFlash: { value: 0 },
+      uDetail,
     },
     vertexShader: bodyVert,
     fragmentShader: sunFragment,
@@ -115,9 +117,12 @@ export class StarSystem {
         uAng: { value: new Float32Array(STREAMERS) },
         uLen: { value: new Float32Array(STREAMERS) },
         uOpacity: { value: 1 },
+        uTime,
+        uDetail,
+        uOff: { value: (this.seed % 997) / 997 * 30 },
       },
       vertexShader: billboardVert,
-      fragmentShader: coronaFrag,
+      fragmentShader: coronaFragment,
       transparent: true,
       depthWrite: false,
       blending: AdditiveBlending,

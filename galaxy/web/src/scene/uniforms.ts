@@ -9,6 +9,9 @@ export const uTime = { value: 0 }
 export const uPointScale = { value: 2200 }
 /** The device pixel ratio in use, for clamping point sizes. */
 export const uPixelRatio = { value: 1 }
+/** 0..1: how many extra noise octaves the surfaces may add up close (noise.glsl); lowered with
+ *  the rest of the quality when frames run slow (quality.ts). */
+export const uDetail = { value: 1 }
 
 /** How far the galaxy has formed on page load: 0 nothing yet, 1 fully formed. */
 export const uForm = { value: 0 }

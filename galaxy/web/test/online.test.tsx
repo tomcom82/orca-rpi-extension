@@ -44,8 +44,8 @@ describe('who else is connected', () => {
     expect(chips()).toEqual(['alice◉'])
     expect(root.querySelector('.online .chip .m')?.textContent).toBe('◉')
     expect(root.querySelector('.online')?.getAttribute('aria-label')).toBe('Also connected')
-    // Between the flyby button and your own name; the narrow screen's count goes there too.
-    expect(root.querySelector('.flybtn + .online + .online-count + .me')).not.toBeNull()
+    // Between the Docs link and your own name; the narrow screen's count goes there too.
+    expect(root.querySelector('a[href="/docs/"] + .online + .online-count + .me')).not.toBeNull()
 
     // Only me left: no chips at all.
     act(() => applyEvent({ type: 'presence.changed', people: [{ name: 'tom', website: true, runner: false }] }))

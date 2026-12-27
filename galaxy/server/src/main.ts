@@ -25,6 +25,7 @@ await waitForBucket()
 const store = s3Store(config)
 const index = await GalaxyIndex.load(store)
 const webRoot = process.env.WEB_ROOT || fileURLToPath(new URL('../../web/dist', import.meta.url))
+const docsRoot = process.env.DOCS_ROOT || fileURLToPath(new URL('../../docs/dist', import.meta.url))
 
 const events = new EventHub()
 const now = () => new Date()
@@ -38,6 +39,7 @@ const app = createApp({
   newId: () => randomUUID(),
   session: { secret: sessionSecret, secure: sessionSecure },
   webRoot,
+  docsRoot,
 })
 
 setInterval(() => {

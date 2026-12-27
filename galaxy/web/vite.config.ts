@@ -1,5 +1,5 @@
 // The galaxy website. `vite` serves it on :5173 and proxies /api (including the SSE stream) to the
-// galaxy server on :8787; `vite build` writes dist/, which the server serves on its own origin.
+// galaxy server on :8787, and /docs to the docs dev server on :5174; `vite build` writes dist/, which the server serves on its own origin.
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
@@ -20,7 +20,11 @@ export default defineConfig({
   oxc: { jsx },
   server: {
     port: 5173,
-    proxy: { '/api': { target: 'http://localhost:8787', changeOrigin: true } },
+    proxy: {
+      '/api': { target: 'http://localhost:8787', changeOrigin: true },
+      // The docs' own dev server (`npm run docs`), so /docs works here as it does in the image.
+      '/docs': { target: 'http://localhost:5174', changeOrigin: true, ws: true },
+    },
     // The aliased files sit outside galaxy/, which Vite would otherwise refuse to serve.
     fs: { allow: [here('..'), here('../../plugin/src')] },
   },
