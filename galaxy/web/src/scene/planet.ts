@@ -2,7 +2,8 @@
 // in object space: gas bands, continents, lava or ice, picked from a hash of the task id. It spins
 // on a tilted axis (spin as a uniform, tilt in the model matrix) and is lit by its own sun only.
 // A status ring around it pulses yellow when the task is ready for review. While an agent in the
-// worktree is working, a bright worker moon races around it with a fading comet trail.
+// worktree is working, a bright worker moon races around it with a fading comet trail. Both stay
+// off during the flyby, which shows clean planets.
 import {
   AdditiveBlending,
   BackSide,
@@ -189,6 +190,8 @@ export class Planet {
   private task: TaskView
   private ring = 0
   private slot = 0
+  /** Set while the planet falls into its sun: the air and the status ring burn off. */
+  private hot = false
 
   /** `glow` is the sun's "r,g,b" glow colour. */
   constructor(task: TaskView, glow: string) {
@@ -278,11 +281,13 @@ export class Planet {
     return { angle: this.slot * 2.3 + ring * 1.1 + (t * 0.18) / (1 + ring), radius: ORBITS[ring] ?? ORBITS[ORBITS.length - 1] }
   }
 
-  /** `t` in seconds; `light` is the sun's world position. */
-  update(t: number, light: Vector3): void {
+  /** `t` in seconds; `light` is the sun's world position. `clean`: just the planet, without its
+   *  status ring or worker moon (the flyby). */
+  update(t: number, light: Vector3, clean = false): void {
     const { angle, radius } = this.orbitAt(t)
     this.place(angle, radius, 1)
     this.turn(t, light)
+    this.halo.visible = !clean && !this.hot
     const status = statusOf(this.task)
     const material = this.halo.material as SpriteMaterial
     if (status === 'ready') {
@@ -354,7 +359,8 @@ export class Planet {
     this.material.uniforms.uHeat!.value = amount
     // The air burns off first.
     this.air.material.uniforms.uStrength!.value = this.airStrength * Math.max(0, 1 - amount * 2)
-    this.halo.visible = amount === 0
+    this.hot = amount > 0
+    this.halo.visible = !this.hot
     ;(this.glow.material as SpriteMaterial).opacity = 0.3 + amount * 0.5
   }
 

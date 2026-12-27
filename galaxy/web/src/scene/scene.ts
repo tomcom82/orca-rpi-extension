@@ -635,8 +635,10 @@ export class GalaxyScene {
     this.galaxy.materials[0]!.uniforms.uOpacity!.value = dim
     for (const material of this.galaxy.blobs) material.uniforms.uOpacity!.value = dim
 
+    // The flyby shows clean stars and planets: no status rings, no worker moons.
+    const clean = !!this.fly
     for (const [name, system] of [...this.systems]) {
-      for (const id of system.update(t, system === focused ? e : 0, this.camera.position)) endClosing(id)
+      for (const id of system.update(t, system === focused ? e : 0, this.camera.position, clean)) endClosing(id)
       if (system.readyToExplode(t)) {
         this.supernovae.push(new Supernova(system.localPosition.clone(), system.look, system.starSeed, t, this.galaxy.disc))
         this.removeSystem(name)
