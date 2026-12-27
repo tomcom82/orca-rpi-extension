@@ -32,6 +32,7 @@ import {
   openPlanet,
   openSystem,
   RINGS,
+  showRings,
   stateLabel,
   taskName,
   view,
@@ -635,8 +636,11 @@ export class GalaxyScene {
     this.galaxy.materials[0]!.uniforms.uOpacity!.value = dim
     for (const material of this.galaxy.blobs) material.uniforms.uOpacity!.value = dim
 
+    // Clean stars and planets, with no status rings or worker moons, while R has them off (a flyby
+    // turns them off as it starts).
+    const clean = !showRings.peek()
     for (const [name, system] of [...this.systems]) {
-      for (const id of system.update(t, system === focused ? e : 0, this.camera.position)) endClosing(id)
+      for (const id of system.update(t, system === focused ? e : 0, this.camera.position, clean)) endClosing(id)
       if (system.readyToExplode(t)) {
         this.supernovae.push(new Supernova(system.localPosition.clone(), system.look, system.starSeed, t, this.galaxy.disc))
         this.removeSystem(name)

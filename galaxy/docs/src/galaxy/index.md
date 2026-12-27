@@ -34,7 +34,7 @@ To go back one level, press **Esc**, use the **← back** button at the top of t
 | Breadcrumbs | `galaxy › project › worktree · task › document`. Click a part to go there. |
 | Legend | The planet colours: ready for review, agent working, in progress, done. See [Planets](/galaxy/planets.html). |
 | **Everyone** menu | Shows everyone's planets, or one person's. The choice is kept in this browser. |
-| **✈ Flyby** | Flies the camera past every visible star and lands in the last one's system. Press it again or Esc to stop. |
+| **✈ Flyby** | Flies the camera past every visible star and lands in the last one's system, showing clean planets and stars. Press it again or Esc to stop. |
 | **Docs** | Opens these docs. |
 | Your name | The name of the key you signed in with. |
 | **Sign out** | Ends the session. |
@@ -46,6 +46,7 @@ To go back one level, press **Esc**, use the **← back** button at the top of t
 | Mouse wheel, trackpad pinch, two-finger pinch | Zoom in or out. In the galaxy view it zooms toward the point under the pointer. In a system it zooms about the sun. |
 | Double-click the scene | Resets the zoom. |
 | Esc | Stops a flyby, otherwise goes back one level. In a comment box it cancels the comment instead. |
+| R | Shows or hides the planets' status rings, the worker moons and the ready pulse round stars, in any view. A flyby hides them as it starts and puts them back as they were when it ends. |
 
 ## Links and reloads
 

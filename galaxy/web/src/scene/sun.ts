@@ -240,8 +240,9 @@ export class StarSystem {
   }
 
   /** `t` in seconds; `focus` 0 in the galaxy view, 1 when this is the system being looked at.
+   *  `clean`: the star and its planets without their status rings (R off, or a flyby).
    *  Returns the ids of closing tasks whose planet has now fallen into the sun. */
-  update(t: number, focus: number, camera: Vector3): string[] {
+  update(t: number, focus: number, camera: Vector3, clean = false): string[] {
     const flash = this.flares.flash(t)
     this.sunShader.uniforms.uSpin!.value = t * 0.15
     this.sunShader.uniforms.uFlash!.value = flash
@@ -259,13 +260,13 @@ export class StarSystem {
     // The ready ring marks the star in the galaxy; inside the system the ready planet has its own
     // ring, so the sun's fades out while zooming in.
     const pulse = (0.45 + Math.sin(t * 4) * 0.35) * (1 - focus)
-    this.pulse.visible = this.project.ready > 0 && focus < 0.99
+    this.pulse.visible = !clean && this.project.ready > 0 && focus < 0.99
     ;(this.pulse.material as SpriteMaterial).opacity = pulse
     this.pulse.scale.setScalar(SUN_RADIUS * (7 + Math.sin(t * 4) * 0.4))
     for (const line of this.orbits) (line.material as LineBasicMaterial).opacity = 0.14 * focus
 
     this.group.getWorldPosition(this.light)
-    for (const planet of this.planets.values()) planet.update(t, this.light)
+    for (const planet of this.planets.values()) planet.update(t, this.light, clean)
 
     const fallen: string[] = []
     for (const [id, spiral] of this.spirals) {
