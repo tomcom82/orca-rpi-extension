@@ -240,7 +240,7 @@ export class StarSystem {
   }
 
   /** `t` in seconds; `focus` 0 in the galaxy view, 1 when this is the system being looked at.
-   *  `clean`: the star and its planets without their status rings (the flyby).
+   *  `clean`: the star and its planets without their status rings (R off, or a flyby).
    *  Returns the ids of closing tasks whose planet has now fallen into the sun. */
   update(t: number, focus: number, camera: Vector3, clean = false): string[] {
     const flash = this.flares.flash(t)

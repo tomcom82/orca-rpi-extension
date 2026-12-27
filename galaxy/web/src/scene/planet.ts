@@ -2,8 +2,8 @@
 // in object space: gas bands, continents, lava or ice, picked from a hash of the task id. It spins
 // on a tilted axis (spin as a uniform, tilt in the model matrix) and is lit by its own sun only.
 // A status ring around it pulses yellow when the task is ready for review. While an agent in the
-// worktree is working, a bright worker moon races around it with a fading comet trail. Both stay
-// off during the flyby, which shows clean planets.
+// worktree is working, a bright worker moon races around it with a fading comet trail. The R key
+// hides both (and a flyby starts with them hidden), leaving a clean planet.
 import {
   AdditiveBlending,
   BackSide,
@@ -282,7 +282,7 @@ export class Planet {
   }
 
   /** `t` in seconds; `light` is the sun's world position. `clean`: just the planet, without its
-   *  status ring or worker moon (the flyby). */
+   *  status ring or worker moon (R off, or a flyby). */
   update(t: number, light: Vector3, clean = false): void {
     const { angle, radius } = this.orbitAt(t)
     this.place(angle, radius, 1)

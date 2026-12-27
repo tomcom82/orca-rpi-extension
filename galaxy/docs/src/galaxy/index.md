@@ -46,7 +46,7 @@ To go back one level, press **Esc**, use the **← back** button at the top of t
 | Mouse wheel, trackpad pinch, two-finger pinch | Zoom in or out. In the galaxy view it zooms toward the point under the pointer. In a system it zooms about the sun. |
 | Double-click the scene | Resets the zoom. |
 | Esc | Stops a flyby, otherwise goes back one level. In a comment box it cancels the comment instead. |
-| R | During a flyby, shows or hides the planets' status rings, the worker moons and the ready pulse round stars. Every flyby starts with them hidden. |
+| R | Shows or hides the planets' status rings, the worker moons and the ready pulse round stars, in any view. A flyby hides them as it starts and puts them back as they were when it ends. |
 
 ## Links and reloads
 
