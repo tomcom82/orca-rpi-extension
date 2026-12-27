@@ -7,6 +7,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import type { SessionConfig } from './auth'
 import type { EventHub } from './events'
 import type { GalaxyIndex } from './galaxy-index'
+import type { Presence } from './presence'
 import { runnerRoutes } from './routes-runner'
 import { sessionRoutes } from './routes-session'
 import type { BlobStore } from './store'
@@ -16,6 +17,8 @@ export type Deps = {
   store: BlobStore
   index: GalaxyIndex
   events: EventHub
+  /** Who is connected right now; publishes on `events`. */
+  presence: Presence
   /** Fixed in tests. */
   now: () => Date
   /** Predictable in tests. */

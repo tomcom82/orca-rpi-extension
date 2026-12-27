@@ -12,6 +12,10 @@ export type StreamOptions = {
   checkMs?: number
   /** Whether the caller may still receive events; false ends the stream. */
   stillValid?: () => boolean | Promise<boolean>
+  /** Runs once the stream is subscribed, so whatever it publishes is the stream's first message. */
+  onOpen?: () => void
+  /** Runs once when the stream ends: closed by the browser, or by a failed `stillValid`. */
+  onClose?: () => void
 }
 
 export class EventHub {
@@ -34,7 +38,7 @@ export class EventHub {
    *  `stillValid` answers false (checked every `checkMs`), the stream ends: the browser reconnects,
    *  gets a 401 and shows the login card, so a revoked key or an expired session does not keep an
    *  open page fed. */
-  stream(c: Context, { pingMs = 25_000, checkMs = 5_000, stillValid }: StreamOptions = {}): Response {
+  stream(c: Context, { pingMs = 25_000, checkMs = 5_000, stillValid, onOpen, onClose }: StreamOptions = {}): Response {
     return streamSSE(c, async (stream) => {
       const pending: GalaxyEvent[] = []
       let wake: (() => void) | null = null
@@ -42,10 +46,19 @@ export class EventHub {
         pending.push(event)
         wake?.()
       })
-      stream.onAbort(() => {
+      // Both an abort and the loop's end land here; `onClose` must run once.
+      let ended = false
+      const end = () => {
+        if (ended) return
+        ended = true
         off()
+        onClose?.()
+      }
+      stream.onAbort(() => {
+        end()
         wake?.()
       })
+      onOpen?.()
       const check = stillValid
         ? setInterval(() => {
             // A check that throws ends this stream, never the server (an unhandled rejection would).
@@ -79,7 +92,7 @@ export class EventHub {
         }
       } finally {
         clearInterval(check)
-        off()
+        end()
       }
     })
   }

@@ -17,6 +17,7 @@ import {
   otherDocs,
   phaseSlices,
   projects,
+  online,
   ringOf,
   setGalaxy,
   statusOf,
@@ -28,6 +29,17 @@ import { NOW, reset, task } from './fixtures'
 beforeEach(reset)
 
 describe('applyEvent', () => {
+  it('replaces who is connected on presence.changed', () => {
+    const people = [
+      { name: 'alice', website: true, runner: false },
+      { name: 'tom', website: true, runner: false },
+    ]
+    applyEvent({ type: 'presence.changed', people })
+    expect(online.value).toEqual(people)
+    applyEvent({ type: 'presence.changed', people: [] })
+    expect(online.value).toEqual([])
+  })
+
   it('adds a task on task.updated', () => {
     applyEvent({ type: 'task.updated', task: task('a') })
     expect([...tasks.value.keys()]).toEqual(['a'])

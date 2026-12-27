@@ -84,12 +84,18 @@ export type Comment = {
 /** A sent review, as RPI Runner reads it from `GET /api/inbox`. */
 export type Review = { id: string; taskId: string; doc: string; comments: Comment[]; createdAt: string }
 
+/** Someone connected to the galaxy right now, by key name: with the website open, with RPI Runner
+ *  syncing, or both. */
+export type PresenceView = { name: string; website: boolean; runner: boolean }
+
 /** Server-Sent Events on `GET /api/events`; the SSE event name is `type`, the data is the JSON. */
 export type GalaxyEvent =
   | { type: 'task.updated'; task: TaskView }
   | { type: 'task.closed'; taskId: string; project: string; closedAt: string }
   | { type: 'comments.changed'; taskId: string; doc: string }
   | { type: 'start.changed'; taskId: string; start: StartView | null }
+  /** Everyone connected, sent whole whenever it changes and to each stream as it opens. */
+  | { type: 'presence.changed'; people: PresenceView[] }
 
 /** `POST /api/login` and `GET /api/session`: whom the website session belongs to (a key name). */
 export type SessionView = { name: string }

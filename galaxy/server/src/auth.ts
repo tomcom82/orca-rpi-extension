@@ -37,7 +37,8 @@ export function keyLookup(store: BlobStore, index: GalaxyIndex): (key: string) =
   return lookup
 }
 
-export function runnerAuth(store: BlobStore, index: GalaxyIndex) {
+/** `onSeen` hears the owner of every call whose key is accepted; a refused key never reaches it. */
+export function runnerAuth(store: BlobStore, index: GalaxyIndex, onSeen: (owner: string) => void = () => {}) {
   const lookup = keyLookup(store, index)
   return createMiddleware<RunnerEnv>(async (c, next) => {
     if (c.req.header(PROTOCOL_HEADER) !== String(GALAXY_PROTOCOL)) {
@@ -48,6 +49,7 @@ export function runnerAuth(store: BlobStore, index: GalaxyIndex) {
     const record = await lookup(match[1]!)
     if (!record) return c.json({ error: 'unknown or revoked API key' }, 401)
     c.set('owner', record.name)
+    onSeen(record.name)
     await next()
   })
 }
