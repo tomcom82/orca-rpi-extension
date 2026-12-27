@@ -276,8 +276,10 @@ export function ringOf(task: Pick<TaskView, 'createdAt'>, now = Date.now()): num
   return RINGS.findIndex((ring) => age <= ring.maxDays)
 }
 
-/** The task's name: the last segment of its task directory. */
-export function taskName(task: Pick<TaskView, 'taskDir' | 'worktree'>): string {
+/** The task's name: the description in its first request doc, else the last segment of its task directory. */
+export function taskName(task: Pick<TaskView, 'taskDir' | 'worktree' | 'docs'>): string {
+  const request = task.docs.filter((d) => /^\d+-request-.+\.md$/i.test(d)).sort()[0]
+  if (request) return request.replace(/^\d+-request-|\.md$/gi, '').replaceAll('-', ' ')
   return task.taskDir.split('/').filter(Boolean).pop() ?? task.worktree
 }
 

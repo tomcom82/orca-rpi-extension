@@ -20,6 +20,7 @@ import {
   ringOf,
   setGalaxy,
   statusOf,
+  taskName,
   tasks,
   view,
 } from '../src/state'
@@ -215,6 +216,13 @@ describe('derived', () => {
     expect(otherDocs(egm)).toEqual([])
     // Outside a workflow with a design phase it is just another document.
     expect(otherDocs({ ...egm, workflow: 'prd' })).toContain('feature-x.md')
+  })
+
+  it('names a task after its first request doc, else its task directory, else its worktree', () => {
+    expect(taskName(task('a', { docs: ['01-request-planet-title.md', '03-research-planet-title.md'] }))).toBe('planet title')
+    expect(taskName(task('a', { docs: ['07-request-later.md', '01-request-first.md'] }))).toBe('first')
+    expect(taskName(task('a', { docs: ['03-research-x.md'] }))).toBe('task-a')
+    expect(taskName(task('a', { docs: [], taskDir: '' }))).toBe('wt-a')
   })
 
   it('reads a document link from the page hash', () => {

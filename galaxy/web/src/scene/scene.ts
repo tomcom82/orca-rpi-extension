@@ -642,7 +642,7 @@ export class GalaxyScene {
       for (const planet of focused.planets.values()) {
         const task = planet.view
         const at = planet.group.getWorldPosition(new Vector3())
-        labels.show(`planet:${task.id}`, this.below(at, planet.radius * 1.5), [taskName(task), `${task.owner} · ${task.worktree} · ${stateLabel(task)}`], {
+        labels.show(`planet:${task.id}`, this.below(at, planet.radius * 1.5), [taskName(task), `${task.owner} · ${stateLabel(task)}`], {
           cls: task.ready ? 'planet ready' : 'planet',
           opacity: systemAlpha,
         })
