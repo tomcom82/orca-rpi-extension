@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { me } from '../session'
 import { requestSkyEvent, SKY_EVENTS, type SkyEventId, type SkyView } from '../skyEvents'
 import { connection, flyby, flybyStatus, online, openGalaxy, openPlanet, openSystem, taskName, tasks, view } from '../state'
+import { FrameRate } from './FrameRate'
 import { Login } from './Login'
 import { PhasePie } from './PhasePie'
 import { Reader } from './Reader'
@@ -45,6 +46,7 @@ export function App() {
       </div>
       {v.mode === 'reader' && <Reader key={`${v.taskId}/${v.doc}`} taskId={v.taskId} doc={v.doc} />}
       <SidePanel />
+      <FrameRate />
       <Toasts />
     </>
   )

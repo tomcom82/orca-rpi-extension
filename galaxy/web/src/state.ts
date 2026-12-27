@@ -32,6 +32,10 @@ export const flybyStatus = signal<{
   index: number
   total: number
 } | null>(null)
+/** Frames per second, rounded; the scene sets it every half second when it changes. Null until the first window ends. */
+export const fps = signal<number | null>(null)
+/** The F key shows and hides the fps readout. Not saved: a reload hides it. */
+export const showFps = signal(false)
 export const connection = signal<Connection>('connecting')
 /** Everyone connected, as the server last sent it (you included); empty while the stream is down. */
 export const online = signal<readonly PresenceView[]>([])

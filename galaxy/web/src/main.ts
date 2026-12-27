@@ -5,7 +5,7 @@ import { loadGalaxy, openEvents, whoAmI } from './api'
 import { startRouter } from './router'
 import { GalaxyScene } from './scene/scene'
 import { me } from './session'
-import { back, flyby, setGalaxy, view } from './state'
+import { back, flyby, setGalaxy, showFps, view } from './state'
 import { App } from './ui/App'
 import './style.css'
 
@@ -36,6 +36,11 @@ addEventListener('keydown', (e) => {
   // Escape in a comment box cancels the comment, not the view.
   const target = e.target as HTMLElement | null
   if (target?.closest('textarea, input')) return
+  // F shows or hides the fps readout; Cmd+F and the like stay the browser's.
+  if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    showFps.value = !showFps.value
+    return
+  }
   // Escape stops a flyby first.
   if (e.key === 'Escape') {
     if (flyby.value) flyby.value = false

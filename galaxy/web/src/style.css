@@ -137,12 +137,25 @@ aside {
   position: fixed; top: 56px; right: 16px; bottom: 16px; width: 330px; padding: 16px 18px; z-index: 3;
   background: #0b0d18d9; border: 1px solid var(--line); border-radius: 12px; backdrop-filter: blur(8px); overflow: auto;
 }
+/* The F key's fps readout: bottom right of the open sky, left of the side panel (16px inset +
+   330px width + a 16px gap). z-index 5 keeps it above the reader, which ends at right: 360px. */
+.fps {
+  position: fixed; right: 362px; bottom: 16px; z-index: 5; pointer-events: none;
+  font: 11px "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--muted); opacity: .6; text-shadow: 0 0 4px #000;
+  transition: right .6s, bottom .6s;
+}
+/* While flying the panel fades out, so the readout takes the corner. */
+body.flying .fps { right: 16px; }
 @media (max-width: 820px) {
   aside { inset: auto 8px 8px 8px; width: auto; height: 42vh; }
   #flat { inset: 56px 8px 45vh 8px; }
   .legend { display: none; }
   .online { display: none; }
   .online-count { display: inline-flex; }
+  /* Just above the bottom sheet. */
+  .fps { right: 16px; bottom: calc(42vh + 16px); }
+  body.flying .fps { bottom: 16px; }
 }
 aside h2 { font-size: 14px; margin: 0 0 2px; }
 .sub { color: var(--muted); font-size: 12px; margin-bottom: 12px; }

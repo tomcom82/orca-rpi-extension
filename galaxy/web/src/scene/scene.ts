@@ -27,6 +27,7 @@ import {
   endDying,
   flyby,
   flybyStatus,
+  fps,
   openGalaxy,
   openPlanet,
   openSystem,
@@ -51,6 +52,7 @@ import {
   turn,
   type FlybyRoute,
 } from './flyby'
+import { FrameCounter } from './frameCounter'
 import { buildGalaxy, type Galaxy } from './galaxy'
 import { Orb } from './orb'
 import { ORBITS, type Pick3D } from './planet'
@@ -138,6 +140,8 @@ export class GalaxyScene {
   private last = 0
   /** Steps the picture down when frames run slow (quality.ts). */
   private readonly quality = new Quality()
+  /** Counts frames for the F key's fps readout (frameCounter.ts). */
+  private readonly frameCounter = new FrameCounter()
   /** Sky events, random and from the menu (events/). */
   private readonly events = new SkyEvents(() => ({
     scene: this.scene,
@@ -578,6 +582,8 @@ export class GalaxyScene {
     const gap = t - this.last
     const dt = Math.min(0.1, Math.max(0, gap))
     this.last = t
+    const rate = this.frameCounter.frame(gap)
+    if (rate !== null) fps.value = rate
     if (this.quality.frame(gap)) this.resize()
     uTime.value = t
     this.form(t)
