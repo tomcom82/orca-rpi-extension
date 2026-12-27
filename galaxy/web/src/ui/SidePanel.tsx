@@ -78,7 +78,7 @@ function SystemList({ project }: { project: ProjectView | undefined }) {
         ← Galaxy
       </button>
       <h2>{project.name}</h2>
-      <div class="sub">Planets are worktrees. Orbits: this week, last week, older.</div>
+      <div class="sub">Planets are tasks. Orbits: this week, last week, older.</div>
       {project.tasks.map((task) => {
         const status = statusOf(task)
         return (
