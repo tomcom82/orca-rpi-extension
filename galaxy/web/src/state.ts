@@ -1,7 +1,7 @@
 // One signal store shared by the Three.js scene and the Preact overlay. SSE handlers and clicks
 // only call the actions below; the scene (through effect()) and the overlay both observe it.
 import { batch, computed, signal } from '@preact/signals'
-import type { Comment, CommentState, GalaxyEvent, Project, TaskView } from '@protocol'
+import type { Comment, CommentState, GalaxyEvent, PresenceView, Project, TaskView } from '@protocol'
 import { designPath, findWorkflow, phaseById, progress } from '@workflows'
 import { blocks, type Block } from './markdown'
 import { toast } from './toasts'
@@ -32,7 +32,13 @@ export const flybyStatus = signal<{
   index: number
   total: number
 } | null>(null)
+/** Frames per second, rounded; the scene sets it every half second when it changes. Null until the first window ends. */
+export const fps = signal<number | null>(null)
+/** The F key shows and hides the fps readout. Not saved: a reload hides it. */
+export const showFps = signal(false)
 export const connection = signal<Connection>('connecting')
+/** Everyone connected, as the server last sent it (you included); empty while the stream is down. */
+export const online = signal<readonly PresenceView[]>([])
 export const projects = computed(() => groupOpenTasksByProject(tasks.value))
 
 /** Tasks closed while the page is open, by id, until the scene has spiralled their planet into
@@ -113,6 +119,9 @@ export function applyEvent(event: GalaxyEvent): void {
       if (event.start?.state === 'refused') toast('RPI Runner did not start ', { b: phaseTitle(event.start.phase) }, ` in ${task.worktree}: ${event.start.reason ?? 'no reason given'}`)
       return
     }
+    case 'presence.changed':
+      online.value = event.people
+      return
   }
 }
 

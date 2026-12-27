@@ -1,13 +1,15 @@
 // The HTML overlay on the canvas: header with crumbs, legend and who is signed in, the side panel,
 // in the planet view the phase pie, the reader and the toasts. Signed out, only the login card.
 // It renders from the same signals the scene follows.
+import type { PresenceView } from '@protocol'
 import { logout } from '../api'
 import { COLORS } from '../palette'
 import { people, person, setPerson, visibleProjects } from '../people'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { me } from '../session'
 import { requestSkyEvent, SKY_EVENTS, type SkyEventId, type SkyView } from '../skyEvents'
-import { connection, flyby, flybyStatus, openGalaxy, openPlanet, openSystem, taskName, tasks, view } from '../state'
+import { connection, flyby, flybyStatus, online, openGalaxy, openPlanet, openSystem, taskName, tasks, view } from '../state'
+import { FrameRate } from './FrameRate'
 import { Login } from './Login'
 import { PhasePie } from './PhasePie'
 import { Reader } from './Reader'
@@ -32,6 +34,7 @@ export function App() {
         <a class="pill" href="/docs/" target="_blank" rel="noopener">
           Docs
         </a>
+        <Online />
         <span class="who me">{who}</span>
         <button type="button" class="pill" onClick={() => void logout()}>
           Sign out
@@ -43,6 +46,7 @@ export function App() {
       </div>
       {v.mode === 'reader' && <Reader key={`${v.taskId}/${v.doc}`} taskId={v.taskId} doc={v.doc} />}
       <SidePanel />
+      <FrameRate />
       <Toasts />
     </>
   )
@@ -150,6 +154,48 @@ function FlybyButton() {
         </ul>
       )}
     </div>
+  )
+}
+
+/** How someone is connected, in words: "website open, RPI Runner syncing". */
+function howConnected(p: PresenceView): string {
+  return [p.website && 'website open', p.runner && 'RPI Runner syncing'].filter(Boolean).join(', ')
+}
+
+/** Chips shown before the rest fold into "+N". */
+const MAX_CHIPS = 3
+
+/** Top right, before your name: everyone else connected right now. ◉ marks the website open,
+ *  ⟳ RPI Runner syncing; a click shows that person's planets, like the person filter. On a narrow
+ *  screen only the count shows. */
+function Online() {
+  const others = online.value.filter((p) => p.name !== me.value)
+  if (others.length === 0) return null
+  const shown = others.slice(0, MAX_CHIPS)
+  const rest = others.slice(MAX_CHIPS)
+  return (
+    <>
+      <span class="online" aria-label="Also connected">
+        {shown.map((p) => (
+          <button key={p.name} type="button" class="chip who" title={`${p.name}: ${howConnected(p)}`} onClick={() => setPerson(p.name)}>
+            {p.name}
+            <span class="m">
+              {p.website && '◉'}
+              {p.runner && '⟳'}
+            </span>
+          </button>
+        ))}
+        {rest.length > 0 && (
+          <span class="more" title={rest.map((p) => p.name).join(', ')}>
+            +{rest.length}
+          </span>
+        )}
+      </span>
+      <span class="online-count" title={others.map((p) => p.name).join(', ')}>
+        <span class="livedot" />
+        {others.length}
+      </span>
+    </>
   )
 }
 

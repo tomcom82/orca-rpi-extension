@@ -32,7 +32,7 @@ function commentText(body: Record<string, unknown> | null): string | null {
 }
 
 export function webRoutes(deps: Deps): Hono<WebEnv> {
-  const { store, index, events, now, newId } = deps
+  const { store, index, events, presence, now, newId } = deps
   const r = new Hono<WebEnv>()
   // Per route, not r.use('*'): mounted under /api, a wildcard would answer every unknown /api path
   // with 401 instead of 404, and RPI Runner reads a 401 as a revoked key.
@@ -222,6 +222,9 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
     events.stream(c, {
       checkMs: deps.session.checkMs,
       stillValid: async () => (await readSession(c, deps)) !== null,
+      // Each open stream shows its person as connected, to everyone else's header.
+      onOpen: () => presence.open(c.get('person')),
+      onClose: () => presence.close(c.get('person')),
     }),
   )
 

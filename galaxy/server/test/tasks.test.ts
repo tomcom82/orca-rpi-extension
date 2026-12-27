@@ -133,6 +133,26 @@ describe('GET /api/events', () => {
     controller.abort()
   })
 
+  it('first sends who is connected, the stream’s own person included', async () => {
+    const { app, deps, presence } = await setup()
+    const controller = new AbortController()
+    const reader = (await webRequest(app, '/api/events', { signal: controller.signal })).body!.getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    while (!text.includes('event: presence.changed\ndata: ')) text += decoder.decode((await reader.read()).value)
+    while (!text.endsWith('\n\n')) text += decoder.decode((await reader.read()).value)
+    expect(text).toBe(
+      ': connected\n\nevent: presence.changed\ndata: {"type":"presence.changed","people":[{"name":"tom","website":true,"runner":false}]}\n\n',
+    )
+    expect(presence).toHaveLength(1)
+
+    await reader.cancel()
+    controller.abort()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(deps.presence.list()).toEqual([])
+    expect(presence.at(-1)).toEqual({ type: 'presence.changed', people: [] })
+  })
+
   it('ends an open stream once its key is revoked', async () => {
     const { app, deps, store } = await setup(undefined, { checkMs: 10 })
     const res = await webRequest(app, '/api/events')
@@ -142,7 +162,9 @@ describe('GET /api/events', () => {
     await store.put(keyRevokedKey('k-tom'), '{}', 'application/json')
     await deps.index.reloadKeys(store)
     // The next check finds the session gone and closes the stream: the browser then reconnects,
-    // gets a 401 and shows the login card.
-    expect((await reader.read()).done).toBe(true)
+    // gets a 401 and shows the login card. Who is connected may still arrive first.
+    let read = await reader.read()
+    while (!read.done && new TextDecoder().decode(read.value).includes('presence.changed')) read = await reader.read()
+    expect(read.done).toBe(true)
   })
 })

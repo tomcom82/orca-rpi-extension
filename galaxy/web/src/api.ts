@@ -6,6 +6,7 @@ import {
   applyEvent,
   connection,
   noteComments,
+  online,
   openReader,
   readerDoc,
   readerShows,
@@ -15,7 +16,7 @@ import {
   setReaderText,
 } from './state'
 
-const EVENT_TYPES: GalaxyEvent['type'][] = ['task.updated', 'task.closed', 'comments.changed', 'start.changed']
+const EVENT_TYPES: GalaxyEvent['type'][] = ['task.updated', 'task.closed', 'comments.changed', 'start.changed', 'presence.changed']
 
 /** The raw Markdown of a document. */
 export function docUrl(taskId: string, name: string): string {
@@ -207,6 +208,8 @@ export function openEvents(): () => void {
   source.onerror = () => {
     dropped = true
     connection.value = 'offline'
+    // Who is connected is unknown until the stream is back; it then sends the list first.
+    online.value = []
     // A 401 closes an EventSource for good, without saying why: ask whether the session still holds.
     if (source.readyState === EventSource.CLOSED) void whoAmI()
   }
