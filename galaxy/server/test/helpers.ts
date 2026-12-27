@@ -1,7 +1,8 @@
-import { GALAXY_PROTOCOL, type TaskState, type TaskView } from '@protocol'
+import { GALAXY_PROTOCOL, type GalaxyEvent, type TaskState, type TaskView } from '@protocol'
 import { createApp, type Deps } from '../src/app'
 import { EventHub } from '../src/events'
 import { GalaxyIndex, keyRecordKey, sha256, type KeyRecord } from '../src/galaxy-index'
+import { Presence } from '../src/presence'
 import { memoryStore, type BlobStore } from '../src/store'
 
 export const TOM_KEY = 'rpi_live_tom-secret'
@@ -29,22 +30,28 @@ export async function setup(
 ) {
   let clock = Date.parse('2026-12-21T10:00:00.000Z')
   let ids = 0
+  const events = new EventHub()
+  const now = () => new Date(clock)
   const deps: Deps = {
     store,
     index: await GalaxyIndex.load(store),
-    events: new EventHub(),
-    now: () => new Date(clock),
+    events,
+    presence: new Presence(events, now),
+    now,
     newId: () => `id-${++ids}`,
     session: { secret: TEST_SESSION_SECRET, secure, checkMs },
   }
   const app = createApp(deps)
+  // Task, comment and start events in `published`; who is connected, apart in `presence`.
   const published: unknown[] = []
-  deps.events.subscribe((event) => published.push(event))
+  const presence: Extract<GalaxyEvent, { type: 'presence.changed' }>[] = []
+  deps.events.subscribe((event) => (event.type === 'presence.changed' ? presence.push(event) : published.push(event)))
   return {
     app,
     deps,
     store,
     published,
+    presence,
     advance(ms: number) {
       clock += ms
     },

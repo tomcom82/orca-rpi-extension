@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server'
 import { createApp } from './app'
 import { EventHub } from './events'
 import { GalaxyIndex } from './galaxy-index'
+import { Presence, SWEEP_MS } from './presence'
 import { ensureBucket, s3ConfigFromEnv, s3Store } from './store'
 
 /** Keys created or revoked with `galaxy keys` reach the running server within this time. */
@@ -25,11 +26,15 @@ const store = s3Store(config)
 const index = await GalaxyIndex.load(store)
 const webRoot = process.env.WEB_ROOT || fileURLToPath(new URL('../../web/dist', import.meta.url))
 
+const events = new EventHub()
+const now = () => new Date()
+const presence = new Presence(events, now)
 const app = createApp({
   store,
   index,
-  events: new EventHub(),
-  now: () => new Date(),
+  events,
+  presence,
+  now,
   newId: () => randomUUID(),
   session: { secret: sessionSecret, secure: sessionSecure },
   webRoot,
@@ -38,6 +43,8 @@ const app = createApp({
 setInterval(() => {
   index.reloadKeys(store).catch((error) => console.error('galaxy: reloading keys failed', error))
 }, KEY_RELOAD_MS).unref()
+// Runners that stopped polling drop out of everyone's header.
+setInterval(() => presence.sweep(), SWEEP_MS).unref()
 
 const server = serve({ fetch: app.fetch, port }, (info) => {
   console.log(

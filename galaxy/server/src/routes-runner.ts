@@ -11,11 +11,12 @@ import { COMMENT_ID_PATTERN, docKey, markerKey, startAnswerKey, taskKey, type Ma
 /** Largest document or task body accepted. */
 export const MAX_BODY_BYTES = 2 * 1024 * 1024
 
-export function runnerRoutes({ store, index, events, now }: Deps): Hono<RunnerEnv> {
+export function runnerRoutes({ store, index, events, presence, now }: Deps): Hono<RunnerEnv> {
   const r = new Hono<RunnerEnv>()
   // Per route, not r.use('*'): mounted under /api, a wildcard would also guard the website's routes.
   // The website guards its routes the same way (webAuth, in routes-web.ts).
-  const auth = runnerAuth(store, index)
+  // Every accepted call marks its owner's RPI Runner as syncing.
+  const auth = runnerAuth(store, index, (owner) => presence.seen(owner))
   const limit = bodyLimit({
     maxSize: MAX_BODY_BYTES,
     onError: (c) => c.json({ error: `body over ${MAX_BODY_BYTES} bytes` }, 413),
