@@ -5,7 +5,7 @@ import { loadGalaxy, openEvents, whoAmI } from './api'
 import { startRouter } from './router'
 import { GalaxyScene } from './scene/scene'
 import { me } from './session'
-import { back, flyby, setGalaxy, showFps, view } from './state'
+import { back, flyby, showRings, setGalaxy, showFps, view } from './state'
 import { App } from './ui/App'
 import './style.css'
 
@@ -28,8 +28,20 @@ effect(() => {
   document.body.classList.toggle('flat', mode === 'planet' || mode === 'reader' || me.value === null)
   document.body.classList.toggle('reading', mode === 'reader')
 })
+// A flyby starts clean, without the status rings, and puts back what was there when it ends.
+let ringsBeforeFlyby: boolean | null = null
 effect(() => {
-  document.body.classList.toggle('flying', flyby.value)
+  const flying = flyby.value
+  document.body.classList.toggle('flying', flying)
+  untracked(() => {
+    if (flying && ringsBeforeFlyby === null) {
+      ringsBeforeFlyby = showRings.value
+      showRings.value = false
+    } else if (!flying && ringsBeforeFlyby !== null) {
+      showRings.value = ringsBeforeFlyby
+      ringsBeforeFlyby = null
+    }
+  })
 })
 
 addEventListener('keydown', (e) => {
@@ -39,6 +51,11 @@ addEventListener('keydown', (e) => {
   // F shows or hides the fps readout; Cmd+F and the like stay the browser's.
   if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     showFps.value = !showFps.value
+    return
+  }
+  // R shows or hides the status rings, worker moons and ready pulses.
+  if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    showRings.value = !showRings.value
     return
   }
   // Escape stops a flyby first.
