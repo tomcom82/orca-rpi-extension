@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- RPI galaxy: a sun in the focus of a tilted elliptical orbit, with one planet on it. -->
+  <defs>
+    <radialGradient id="sky" cx="50%" cy="45%" r="65%">
+      <stop offset="0" stop-color="#1b1f3a"/>
+      <stop offset="1" stop-color="#05060d"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ffd27a" stop-opacity=".9"/>
+      <stop offset=".45" stop-color="#ff9a3c" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sun" cx="40%" cy="38%" r="65%">
+      <stop offset="0" stop-color="#fff4c9"/>
+      <stop offset=".55" stop-color="#ffb347"/>
+      <stop offset="1" stop-color="#e8661a"/>
+    </radialGradient>
+    <radialGradient id="planet" cx="35%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#bfe0ff"/>
+      <stop offset=".6" stop-color="#4f8fe8"/>
+      <stop offset="1" stop-color="#1c3a7a"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#sky)"/>
+  <g transform="rotate(-24 32 32)">
+    <ellipse cx="32" cy="32" rx="27" ry="13" fill="none" stroke="#ffffff" stroke-opacity=".45" stroke-width="2"/>
+  </g>
+  <circle cx="27" cy="34" r="16" fill="url(#glow)"/>
+  <circle cx="27" cy="34" r="8" fill="url(#sun)"/>
+  <circle cx="55.1" cy="18.9" r="5" fill="url(#planet)"/>
+</svg>
