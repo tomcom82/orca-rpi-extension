@@ -44,6 +44,8 @@ const MAX_DOC_BYTES = 2 * 1024 * 1024
 /** How long `gh pr view` may take, and how long until it is asked again after it named no PR. */
 const GH_TIMEOUT_MS = 10_000
 export const PR_RETRY_MS = 120_000
+/** How long `git remote get-url` may take. */
+const GIT_TIMEOUT_MS = 10_000
 /** How many sync events the Galaxy tab's log keeps. */
 export const LOG_SIZE = 20
 
@@ -144,6 +146,13 @@ export function linkedPrUrl(projectId: unknown, number: unknown): string | null 
   return repo ? `https://github.com/${repo}/pull/${number}` : null
 }
 
+/** A remote URL without its `user:token@`, so no secret leaves the machine. The scp form's `git@`
+ *  holds no secret and stays. */
+export function withoutLogin(url: string): string {
+  // Up to the last `@` before the path, so a password with a bare `@` goes too.
+  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1')
+}
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const trimSlash = (url: string) => url.trim().replace(/\/+$/, '')
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -159,6 +168,8 @@ export function startGalaxySync(orca: OrcaWorkerApi, hooks?: GalaxyHooks): Galax
   const doneAt = new Map<string, number>()
   /** The agent state last seen per workspace id, so a repeated event rescans nothing. */
   const agentState = new Map<string, string>()
+  /** The `origin` URL per worktree path, once git named one. */
+  const origins = new Map<string, string>()
   /** Recent sync events for the Galaxy tab, newest first. */
   const log: GalaxyLogEntry[] = []
   /** What the log last said about the connection, so restarting with the same server and key
@@ -377,6 +388,22 @@ export function startGalaxySync(orca: OrcaWorkerApi, hooks?: GalaxyHooks): Galax
     }
   }
 
+  /** The worktree's `origin` URL, as `git remote get-url` gives it (with `insteadOf` rewrites)
+   *  and without login; null when git fails. Cached per path; a failure is asked again next scan. */
+  async function originUrl(ws: ListedWorkspace): Promise<string | null> {
+    const known = origins.get(ws.path)
+    if (known !== undefined) return known
+    try {
+      const url = withoutLogin((await cli.run('git', ['remote', 'get-url', 'origin'], ws.path, GIT_TIMEOUT_MS)).trim())
+      if (!url) return null
+      origins.set(ws.path, url)
+      return url
+    } catch {
+      // No git, no repository or no `origin`: the server falls back to the project name.
+      return null
+    }
+  }
+
   /** Where the task's outcome lives: its pull request once the PR phase has started and `gh` knows
    *  it, else, once implement or the PR has started, the design doc (`designDoc`, as sent) on the
    *  galaxy for a workflow with one. */
@@ -414,6 +441,7 @@ export function startGalaxySync(orca: OrcaWorkerApi, hooks?: GalaxyHooks): Galax
     ws: ListedWorkspace,
     record: TaskRecord,
     project: string,
+    remote: string | null,
     files: string[],
     docs: string[],
     designDoc: string | null
@@ -458,6 +486,7 @@ export function startGalaxySync(orca: OrcaWorkerApi, hooks?: GalaxyHooks): Galax
           : lastLaunched
     return {
       project,
+      remote,
       worktree: ws.name,
       branch: ws.branch,
       taskDir,
@@ -517,7 +546,7 @@ export function startGalaxySync(orca: OrcaWorkerApi, hooks?: GalaxyHooks): Galax
     const record: TaskRecord = stored
       ? { ...stored, hashes: { ...stored.hashes } }
       : { id: randomUUID(), path: ws.path, taskDir, hashes: {}, sent: null }
-    const state = await taskState(c, ws, record, project, files, [...texts.keys()], designDoc)
+    const state = await taskState(c, ws, record, project, await originUrl(ws), files, [...texts.keys()], designDoc)
 
     try {
       // The server takes documents only for a task it knows.

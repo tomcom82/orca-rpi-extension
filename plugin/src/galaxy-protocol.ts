@@ -21,8 +21,11 @@ export const RESULT_URL_PATTERN = /^https?:\/\/[^\s]+$/i
 
 /** What RPI Runner sends for a task: `PUT /api/tasks/:taskId`. */
 export type TaskState = {
-  /** Orca project name: the star. */
+  /** Orca project name; the star when `remote` gives no name. */
   project: string
+  /** The worktree's `origin` URL, without login. Optional: the server names the star
+   *  `owner/repo` from it and stores only that name. */
+  remote?: string | null
   /** Orca workspace name: the planet's label. */
   worktree: string
   branch: string | null
