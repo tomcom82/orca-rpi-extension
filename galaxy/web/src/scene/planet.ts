@@ -1,4 +1,4 @@
-// A worktree's task as a planet on its age-ring orbit. Its surface is drawn on the GPU from 3D noise
+// A worktree's task as a planet on its age-ring orbit, an ellipse it runs round by Kepler's laws. Its surface is drawn on the GPU from 3D noise
 // in object space: gas bands, continents, lava or ice, picked from a hash of the task id. It spins
 // on a tilted axis (spin as a uniform, tilt in the model matrix) and is lit by its own sun only.
 // A status ring around it pulses yellow when the task is ready for review. While an agent in the
@@ -25,6 +25,7 @@ import {
 import type { TaskView } from '@protocol'
 import { COLORS, hashString, planetLook, type PlanetKind } from '../palette'
 import { statusOf, type TaskStatus } from '../state'
+import { keplerAt, ringOrbits, type RingOrbit } from './orbit'
 import { display } from './post'
 import atmosphereFrag from './shaders/atmosphere.frag?raw'
 import atmosphereVert from './shaders/atmosphere.vert?raw'
@@ -50,8 +51,6 @@ const hitGeometry = new SphereGeometry(1, 10, 8)
 const ATMOSPHERE_SCALE = 1.12
 const atmosphereGeometry = new SphereGeometry(1, 48, 32)
 const hitMaterial = new MeshBasicMaterial({ visible: false })
-/** Orbit radius per age ring: this week, last week, older. */
-export const ORBITS = [30, 47, 64] as const
 const TILTS = [0.4, -0.25, 0.15, 0.55, -0.1]
 
 const STATUS_COLOR: Record<TaskStatus, string> = { ready: COLORS.ready, done: COLORS.done, working: COLORS.work, busy: COLORS.busy }
@@ -190,6 +189,7 @@ export class Planet {
   private task: TaskView
   private ring = 0
   private slot = 0
+  private orbit: RingOrbit = ringOrbits(0)[0]!
   /** Set while the planet falls into its sun: the air and the status ring burn off. */
   private hot = false
 
@@ -268,17 +268,18 @@ export class Planet {
     return this.task
   }
 
-  sync(task: TaskView, ring: number, slot: number): void {
+  /** `orbit` is the ellipse of age ring `ring`; `slot` spreads the ring's planets along it. */
+  sync(task: TaskView, ring: number, slot: number, orbit: RingOrbit): void {
     this.task = task
     this.ring = ring
     this.slot = slot
+    this.orbit = orbit
     ;(this.halo.material as SpriteMaterial).color.set(STATUS_COLOR[statusOf(task)])
   }
 
-  /** Where on its orbit the planet is at `t` seconds: angle and radius. */
+  /** Where on its ring the planet is at `t` seconds: direction from the sun and distance. */
   orbitAt(t: number): { angle: number; radius: number } {
-    const ring = this.ring
-    return { angle: this.slot * 2.3 + ring * 1.1 + (t * 0.18) / (1 + ring), radius: ORBITS[ring] ?? ORBITS[ORBITS.length - 1] }
+    return keplerAt(this.orbit, this.slot * 2.3 + this.ring * 1.1 + t * this.orbit.motion)
   }
 
   /** `t` in seconds; `light` is the sun's world position. `clean`: just the planet, without its

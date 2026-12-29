@@ -66,6 +66,32 @@ describe('PUT /api/tasks/:taskId', () => {
     expect((await putTask(app, 't1', { ...taskState(), workingOn: 3 })).status).toBe(400)
   })
 
+  it('names the star owner/repo from remote and stores no URL', async () => {
+    const { app, store } = await setup()
+    const res = await putTask(app, 't1', { ...taskState({ project: 'shop-local' }), remote: 'git@github.com:Acme/Shop.git' })
+    expect(res.status).toBe(201)
+    expect((await json(res)).project).toBe('acme/shop')
+    const stored = JSON.parse((await store.get('tasks/t1/task.json'))!)
+    expect(stored.project).toBe('acme/shop')
+    expect(stored).not.toHaveProperty('remote')
+  })
+
+  it('keeps the sent project when remote names no repository, and refuses a non-string remote', async () => {
+    const { app } = await setup()
+    const local = taskState({ project: 'shop-local' })
+    expect((await json(await putTask(app, 't1', { ...local, remote: '/local/path' }))).project).toBe('shop-local')
+    expect((await json(await putTask(app, 't1', { ...local, remote: null }))).project).toBe('shop-local')
+    expect((await putTask(app, 't1', { ...local, remote: 42 })).status).toBe(400)
+  })
+
+  it('puts clones of one repository on one star, over SSH and HTTPS', async () => {
+    const { app } = await setup()
+    await putTask(app, 't1', { ...taskState({ project: 'shop-rebuild' }), remote: 'git@github.com:Acme/Shop.git' })
+    await putTask(app, 't2', { ...taskState({ project: 'shop', worktree: 'w2' }), remote: 'https://github.com/acme/shop' }, ALICE_KEY)
+    const galaxy = await json<Project[]>(await webRequest(app, '/api/galaxy'))
+    expect(galaxy.map((p) => [p.name, p.tasks.map((t) => t.id)])).toEqual([['acme/shop', ['t1', 't2']]])
+  })
+
   it('refuses a result link that is not http(s)', async () => {
     const { app } = await setup()
     for (const url of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', '']) {

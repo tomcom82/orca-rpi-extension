@@ -22,7 +22,8 @@ import { COLORS, hashString, starLook, type StarLook } from '../palette'
 import { ringOf, type ProjectView } from '../state'
 import { SolarFlares } from './flares'
 import { BODIES_ORDER, glowSprite, noise3, starPosition } from './galaxy'
-import { ORBITS, Planet, type Pick3D } from './planet'
+import { ringOrbits, ringRadiusAt, type RingOrbit } from './orbit'
+import { Planet, type Pick3D } from './planet'
 import { display } from './post'
 import billboardVert from './shaders/billboard.vert?raw'
 import bodyVert from './shaders/body.vert?raw'
@@ -86,6 +87,8 @@ export class StarSystem {
   private readonly coronaShader: ShaderMaterial
   private readonly glow: Sprite
   private readonly pulse: Sprite
+  /** The age rings' ellipses, this week outwards; the planets keep to them. */
+  readonly rings: RingOrbit[]
   private readonly orbits: LineLoop[] = []
   private readonly glowColor: Color
   private readonly flares = new SolarFlares(SUN_RADIUS)
@@ -146,10 +149,12 @@ export class StarSystem {
     this.pulse.scale.setScalar(SUN_RADIUS * 7)
     this.group.add(this.pulse)
 
-    for (const radius of ORBITS) {
-      const points = Array.from({ length: 128 }, (_, i) => {
-        const a = (i / 128) * Math.PI * 2
-        return new Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius)
+    this.rings = ringOrbits(this.seed)
+    for (const ring of this.rings) {
+      const points = Array.from({ length: 160 }, (_, i) => {
+        const a = (i / 160) * Math.PI * 2
+        const r = ringRadiusAt(ring, a)
+        return new Vector3(Math.cos(a) * r, 0, Math.sin(a) * r)
       })
       const line = new LineLoop(
         new BufferGeometry().setFromPoints(points),
@@ -196,7 +201,7 @@ export class StarSystem {
         this.planets.set(task.id, planet)
         this.group.add(planet.group)
       }
-      planet.sync(task, ring, slot)
+      planet.sync(task, ring, slot, this.rings[ring] ?? this.rings[this.rings.length - 1]!)
     }
     for (const [id, planet] of this.planets) {
       if (seen.has(id)) continue

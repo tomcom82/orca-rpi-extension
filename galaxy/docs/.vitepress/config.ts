@@ -12,6 +12,8 @@ export default withMermaid(
     title: 'RPI Galaxy docs',
     description: 'RPI Runner, its workflows, and the galaxy that shows every task.',
     base: '/docs/',
+    // The website's icon, served from the root of the same origin.
+    head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }]],
     srcDir: 'src',
     outDir: 'dist',
     // Links end in .html and match the files on disk, which the server serves as they are.

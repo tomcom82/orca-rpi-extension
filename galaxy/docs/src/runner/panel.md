@@ -55,6 +55,8 @@ All three are saved per workspace. Picking **New task** starts afresh: RPI Runne
 
 One switch per phase that may start the next phase by itself, labeled as the step it takes: *Research questions → Research*, *Research → Design discussion*. The switches are on by default and saved per workspace. Oneshot and EGM have none, so the tab says *No phase in this workflow advances on its own*.
 
+Workflows with a structure outline (RPI, PRD-Oriented) also get **Implement all outline phases back to back**. It is off by default and saved per workspace.
+
 How and when it advances: [Auto-advance](/runner/auto-advance.html).
 
 ## Galaxy

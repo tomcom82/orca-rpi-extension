@@ -7,6 +7,7 @@ import { DOC_NAME_PATTERN, RESULT_URL_PATTERN, TASK_ID_PATTERN, type TaskState, 
 import type { Deps } from './app'
 import { runnerAuth, type RunnerEnv } from './auth'
 import { COMMENT_ID_PATTERN, docKey, markerKey, startAnswerKey, taskKey, type Marker, type StartAnswer } from './galaxy-index'
+import { repoName } from './repo-name'
 
 /** Largest document or task body accepted. */
 export const MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -156,13 +157,15 @@ export function parseTaskState(body: unknown): TaskState | null {
     !strOrNull(b.phase) || typeof b.ready !== 'boolean' || !resultOk ||
     (b.working !== undefined && typeof b.working !== 'boolean') ||
     (b.workingOn !== undefined && !strOrNull(b.workingOn)) ||
+    (b.remote !== undefined && !strOrNull(b.remote)) ||
     !Array.isArray(b.docs) || !b.docs.every(str)
   ) {
     return null
   }
   const r = result as TaskState['result']
   return {
-    project: b.project,
+    // The star is the repository when the remote names one; the URL itself is never stored.
+    project: repoName(b.remote) ?? b.project,
     worktree: b.worktree,
     branch: b.branch,
     taskDir: b.taskDir,

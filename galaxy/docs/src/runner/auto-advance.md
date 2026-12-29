@@ -42,3 +42,16 @@ When the next phase also auto-advances (Research questions → Research → Desi
 ## What you see
 
 An Orca notification from **RPI Runner**: *Started Research*, or the error when the start failed, for example *A phase is already starting in this workspace.* The panel and status bar update as with any start.
+
+## Outline phases back to back
+
+By default, Implement does one outline phase at a time and stops for your manual checks before the next. With **Implement all outline phases back to back** on, the Implement prompt asks the `rpi` skill to run every phase in one go:
+
+```text
+off: /rpi implement .agents/artifacts/feature-retries
+on:  /rpi implement .agents/artifacts/feature-retries; run all phases back to back, leaving manual checks for the final review
+```
+
+The agent still runs each phase's automated checks before going on. Manual checks stay unticked in the outline until you confirm them at the end.
+
+The switch is off by default, saved per workspace, and only shown for workflows with a structure outline (RPI, PRD-Oriented). It changes the prompt, so it takes effect the next time Implement starts. It does not change a chat that is already running.

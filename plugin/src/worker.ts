@@ -36,6 +36,8 @@ type WorkspaceConfig = {
   workflowId?: string
   /** Per phase: false stops it from advancing on its own; missing means on. */
   autoAdvance: Record<string, boolean>
+  /** Implement runs every outline phase back to back; missing means off. */
+  allPhases?: boolean
   /** undefined: pick the default; null: a new task. */
   taskDir?: string | null
   task: string
@@ -203,6 +205,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const status = progress(wf, files, launched, design)
     const nextPhase = status.next ? phaseById(status.next) : undefined
     const needsTask = status.next === wf.phases[0]
+    // Only an outline has phases to run back to back.
+    const hasOutline = wf.phases.includes('structure-outline') && wf.phases.includes('implement')
 
     const state: RunnerState = {
       ...empty,
@@ -211,6 +215,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       autoAdvance: Object.fromEntries(
         wf.phases.filter((id) => phaseById(id)?.autoAdvance).map((id) => [id, advances(config, id)])
       ),
+      ...(hasOutline ? { allPhases: config.allPhases === true } : {}),
       taskDirs: dirs,
       taskDir,
       task: config.task,
@@ -229,7 +234,8 @@ export default function activate(orca: OrcaWorkerApi): void {
               taskDir: promptDir && under(base, promptDir),
               base,
               flow: describeFlow(wf),
-              task: config.task
+              task: config.task,
+              allPhases: hasOutline && config.allPhases === true
             })
           }
         : null
@@ -417,6 +423,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const config = await loadConfig(ws)
     if (input.workflowId !== undefined) config.workflowId = input.workflowId
     if (input.autoAdvance) config.autoAdvance = { ...config.autoAdvance, ...input.autoAdvance }
+    if (input.allPhases !== undefined) config.allPhases = input.allPhases
     if (input.taskDir !== undefined) {
       config.taskDir = input.taskDir
       delete config.newTaskAt

@@ -46,6 +46,9 @@ let gh: (() => string) | null = null
 let orcaTrees: { path: string; projectId: string; linkedPR: number | null }[] = []
 let orcaListCalls = 0
 let ghCalls: { args: string[]; cwd: string | undefined }[] = []
+/** What `git remote get-url origin` answers; it fails like a repository without `origin` while null. */
+let gitOrigin: string | null = null
+let gitCalls: { args: string[]; cwd: string | undefined }[] = []
 
 function reply(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -116,6 +119,8 @@ beforeEach(async () => {
   launches = []
   gh = null
   ghCalls = []
+  gitOrigin = null
+  gitCalls = []
   orcaTrees = []
   orcaListCalls = 0
   main.clock.now = () => Date.now()
@@ -129,6 +134,11 @@ beforeEach(async () => {
       ghCalls.push({ args, cwd })
       if (!gh) throw Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })
       return gh()
+    }
+    if (file === 'git') {
+      gitCalls.push({ args, cwd })
+      if (gitOrigin === null) throw new Error("error: No such remote 'origin'")
+      return `${gitOrigin}\n`
     }
     if (args[0] === 'worktree' && args[1] === 'list') {
       orcaListCalls++
@@ -627,6 +637,47 @@ test('linkedPrUrl builds GitHub links only', () => {
   assert.equal(galaxy.linkedPrUrl('github:acme/shop', 0), null)
   assert.equal(galaxy.linkedPrUrl('github:../x', 3), null)
   assert.equal(galaxy.linkedPrUrl(undefined, 3), null)
+})
+
+test('the task carries the worktree origin, its login stripped', async () => {
+  gitOrigin = 'https://bot:secret@github.com/acme/shop.git'
+  const worker = await start()
+  assert.equal((JSON.parse(taskPuts()[0].body ?? 'null') as TaskState).remote, 'https://github.com/acme/shop.git')
+  assert.ok(!taskPuts()[0].body?.includes('secret'))
+  assert.deepEqual(gitCalls, [{ args: ['remote', 'get-url', 'origin'], cwd: worktree }])
+  await worker.deactivate()
+})
+
+test('without an origin the task carries remote null; once git names one, the next scan sends it', async () => {
+  const worker = await start()
+  assert.equal(lastState().remote, null)
+  assert.equal(lastState().project, 'shop')
+  sent = []
+  gitOrigin = 'git@github.com:Acme/Shop.git'
+  await round()
+  assert.equal(taskPuts().length, 1)
+  assert.equal(lastState().remote, 'git@github.com:Acme/Shop.git')
+  await worker.deactivate()
+})
+
+test('two scans of one worktree run git once', async () => {
+  gitOrigin = 'git@github.com:acme/shop.git'
+  const worker = await start()
+  sent = []
+  await round()
+  assert.equal(gitCalls.length, 1)
+  assert.deepEqual(sent, [])
+  await worker.deactivate()
+})
+
+test('withoutLogin strips user and token from URLs, and keeps the scp form', () => {
+  assert.equal(galaxy.withoutLogin('https://u:t@host/a/b'), 'https://host/a/b')
+  assert.equal(galaxy.withoutLogin('https://u@host/a/b'), 'https://host/a/b')
+  assert.equal(galaxy.withoutLogin('https://u:p@ss@host/a/b'), 'https://host/a/b')
+  assert.equal(galaxy.withoutLogin('ssh://git@host:22/a/b'), 'ssh://host:22/a/b')
+  assert.equal(galaxy.withoutLogin('git@host:a/b'), 'git@host:a/b')
+  assert.equal(galaxy.withoutLogin('https://github.com/a/b.git'), 'https://github.com/a/b.git')
+  assert.equal(galaxy.withoutLogin('https://github.com/a/b@v1'), 'https://github.com/a/b@v1')
 })
 
 /** An EGM task whose design doc is written. */
