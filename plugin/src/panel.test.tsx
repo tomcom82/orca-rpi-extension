@@ -162,6 +162,35 @@ test('switches auto-advance per phase', async () => {
   await view.unmount()
 })
 
+test('switches implementing all outline phases back to back', async () => {
+  const configured: unknown[] = []
+  const host = mockHost({
+    requests: {
+      'runner.state': () => ({ ...STATE, allPhases: false }),
+      'runner.configure': (input) => {
+        configured.push(input)
+        return { ...STATE, allPhases: input.allPhases }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.select({ label: 'Runner' }, 'auto')
+  const label = 'Implement all outline phases back to back'
+  assert.equal(view.valueOf({ label }), false)
+  await view.toggle({ label })
+  assert.deepEqual(configured, [{ allPhases: true }])
+  assert.equal(view.valueOf({ label }), true)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a workflow without an outline has no back-to-back switch', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'runner.state': () => STATE } }) })
+  await view.select({ label: 'Runner' }, 'auto')
+  assert.equal(view.find({ label: 'Implement all outline phases back to back' }), null)
+  await view.unmount()
+})
+
 test('a workflow with no auto-advancing phase says so', async () => {
   const oneshot: RunnerState = { ...STATE, workflowId: 'oneshot', autoAdvance: {} }
   const view = await mount(panel, { host: mockHost({ requests: { 'runner.state': () => oneshot } }) })

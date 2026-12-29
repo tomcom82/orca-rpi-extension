@@ -16,7 +16,12 @@ export type PromptContext = {
   flow: string
   /** What the person wants built; only the first phase uses it. */
   task: string
+  /** Implement every outline phase in one run, leaving manual checks for the end. */
+  allPhases?: boolean
 }
+
+/** Added to the implement prompt when its outline phases run back to back. */
+export const ALL_PHASES = '; run all phases back to back, leaving manual checks for the final review'
 
 export type Phase = {
   id: string
@@ -127,7 +132,7 @@ export const PHASES: readonly Phase[] = [
     title: 'Implement',
     short: 'implement',
     // Oneshot starts here, so it carries the task.
-    prompt: (ctx) => `${rpi(ctx, 'implement')}${withTask(ctx)}`
+    prompt: (ctx) => `${rpi(ctx, 'implement')}${ctx.allPhases ? ALL_PHASES : ''}${withTask(ctx)}`
   },
   {
     id: 'pr',

@@ -9,6 +9,8 @@ export type RunnerState = {
   workflowId: string
   /** Per phase of the workflow that may advance on its own: whether it does. */
   autoAdvance: Record<string, boolean>
+  /** Implement runs every outline phase back to back; left out when the workflow has no outline. */
+  allPhases?: boolean
   /** Task directories under `.agents/artifacts` and `.humanlayer/tasks`, relative to the
    *  workspace, newest first. */
   taskDirs: string[]
@@ -35,6 +37,7 @@ export type RunnerConfig = {
   workflowId?: string
   /** Merged into the saved per-phase switches. */
   autoAdvance?: Record<string, boolean>
+  allPhases?: boolean
   /** null picks a new task. */
   taskDir?: string | null
   task?: string

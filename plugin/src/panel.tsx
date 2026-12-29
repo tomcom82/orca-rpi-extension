@@ -263,27 +263,51 @@ function WorkspaceTab({ s, task }: { s: RunnerState; task: string }) {
   )
 }
 
-/** One switch per phase that may start the next on its own, labeled as the transition. */
+/** One switch per phase that may start the next on its own, labeled as the transition; and, for a
+ *  workflow with an outline, whether Implement runs its phases back to back. */
 function AutoAdvanceTab({ s }: { s: RunnerState }) {
   const switches = s.phases.flatMap((p, i) => {
     const after = s.phases[i + 1]
     return p.id in s.autoAdvance && after ? [{ id: p.id, label: `${p.title} → ${after.title}` }] : []
   })
-  if (!switches.length) return <Text muted>No phase in this workflow advances on its own.</Text>
-  return (
+  const allPhases = s.allPhases === undefined ? null : (
     <Stack gap="xs">
-      {switches.map(({ id, label }) => (
-        <Switch
-          key={id}
-          label={label}
-          checked={s.autoAdvance[id]}
-          onChange={(on) => configure({ autoAdvance: { [id]: on } })}
-        />
-      ))}
+      <Switch
+        label="Implement all outline phases back to back"
+        checked={s.allPhases}
+        onChange={(on) => configure({ allPhases: on })}
+      />
       <Text muted size="xs">
-        Once the phase's chat finishes and its document is saved, the next phase starts by itself.
-        Phases that need your sign-off always wait for you.
+        Implement runs every phase of the outline without pausing for manual checks between them; those
+        wait for you at the end. Takes effect when Implement starts.
       </Text>
+    </Stack>
+  )
+  if (!switches.length) {
+    return (
+      <Stack gap="md">
+        <Text muted>No phase in this workflow advances on its own.</Text>
+        {allPhases}
+      </Stack>
+    )
+  }
+  return (
+    <Stack gap="md">
+      <Stack gap="xs">
+        {switches.map(({ id, label }) => (
+          <Switch
+            key={id}
+            label={label}
+            checked={s.autoAdvance[id]}
+            onChange={(on) => configure({ autoAdvance: { [id]: on } })}
+          />
+        ))}
+        <Text muted size="xs">
+          Once the phase's chat finishes and its document is saved, the next phase starts by itself.
+          Phases that need your sign-off always wait for you.
+        </Text>
+      </Stack>
+      {allPhases}
     </Stack>
   )
 }
