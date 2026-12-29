@@ -57,7 +57,8 @@ All need the API key and protocol header. A key writes only its owner's tasks, a
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `project` | string | Orca project name: the star |
+| `project` | string | Orca project name: the star when `remote` gives no name |
+| `remote` | string or null, optional | The worktree's `origin` URL, without login. The server names the star `owner/repo` from it, such as `ritense/exchange` for `git@github.com:Ritense/exchange.git`, and stores only that name. |
 | `worktree` | string | Orca workspace name: the planet's label |
 | `branch` | string or null | Git branch |
 | `taskDir` | string | Such as `.agents/artifacts/<task>` |
