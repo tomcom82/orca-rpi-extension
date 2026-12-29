@@ -11,7 +11,7 @@ import { requestSkyEvent, SKY_EVENTS, type SkyEventId, type SkyView } from '../s
 import { connection, flyby, flybyStatus, online, openGalaxy, openPlanet, openSystem, taskName, tasks, view } from '../state'
 import { FrameRate } from './FrameRate'
 import { Login } from './Login'
-import { PhasePie } from './PhasePie'
+import { outsideChart, PhasePie } from './PhasePie'
 import { Reader } from './Reader'
 import { SidePanel } from './SidePanel'
 import { Toasts } from './Toasts'
@@ -41,7 +41,14 @@ export function App() {
         </button>
       </header>
       <FlybyHud />
-      <div id="flat" class={task ? 'shown' : undefined}>
+      {/* A click beside the pie closes it, back to the star system. */}
+      <div
+        id="flat"
+        class={task ? 'shown' : undefined}
+        onClick={(e) => {
+          if (task && outsideChart(e.target as Element, e.clientX, e.clientY)) openSystem(task.project)
+        }}
+      >
         {task && <PhasePie task={task} />}
       </div>
       {v.mode === 'reader' && <Reader key={`${v.taskId}/${v.doc}`} taskId={v.taskId} doc={v.doc} />}

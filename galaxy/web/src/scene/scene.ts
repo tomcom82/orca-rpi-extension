@@ -56,7 +56,8 @@ import {
 import { FrameCounter } from './frameCounter'
 import { buildGalaxy, type Galaxy } from './galaxy'
 import { Orb } from './orb'
-import { ORBITS, type Pick3D } from './planet'
+import { ringRadiusAt } from './orbit'
+import { type Pick3D } from './planet'
 import { Quality } from './quality'
 import { HDR_BUFFER, type Lens, postProcess } from './post'
 import { StarSystem, SUN_RADIUS } from './sun'
@@ -75,7 +76,7 @@ type GestureEvent = UIEvent & { scale: number; clientX: number; clientY: number 
 /** Where the camera looks from in the galaxy view: about 60° above the disc. */
 const GALAXY_EYE = new Vector3(0, 1000, 580)
 /** The camera relative to a sun when looking at its system. */
-const SYSTEM_EYE = new Vector3(0, 150, 100)
+const SYSTEM_EYE = new Vector3(0, 162, 108)
 /** How long the camera takes to glide from a stopped flight into the normal view; and from the
  *  outro, which leaves it further out and looking the other way. */
 const HANDOFF_SECONDS = 1.8
@@ -719,8 +720,8 @@ export class GalaxyScene {
     }
     const systemAlpha = focused ? Math.max(0, (e - 0.55) / 0.45) : 0
     if (focused && systemAlpha > 0.01) {
-      ORBITS.forEach((radius, i) => {
-        const at = focused.group.localToWorld(new Vector3(0, 0, -radius))
+      focused.rings.forEach((ring, i) => {
+        const at = focused.group.localToWorld(new Vector3(0, 0, -ringRadiusAt(ring, -Math.PI / 2)))
         labels.show(`ring:${i}`, this.screen(at, -14), [RINGS[i]!.label], { cls: 'ring', opacity: systemAlpha })
       })
       for (const planet of focused.planets.values()) {

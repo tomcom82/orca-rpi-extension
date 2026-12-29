@@ -60,6 +60,19 @@ function WorkerMoon() {
   )
 }
 
+/** Whether a click at (x, y) on `target` misses the pie: the empty space around it, or the corners
+ *  of its square beyond the ring (and the worker moon's track). The title above it counts as in. */
+export function outsideChart(target: Element, x: number, y: number): boolean {
+  if (target.closest('.piehead')) return false
+  if (target instanceof SVGSVGElement) {
+    const m = target.getScreenCTM?.()
+    if (!m) return false
+    const p = new DOMPoint(x, y).matrixTransform(m.inverse())
+    return Math.hypot(p.x, p.y) > R + 24
+  }
+  return !target.closest('svg.pie')
+}
+
 export function PhasePie({ task, now = Date.now() }: { task: TaskView; now?: number }) {
   const slices = phaseSlices(task)
   const step = (2 * Math.PI) / Math.max(1, slices.length)
