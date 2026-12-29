@@ -22,6 +22,7 @@ Sync runs only when **Sync to galaxy server** is on, **Galaxy server URL** is se
 | Galaxy API key | The OS key store, through Orca's secrets API. Never in the settings file. | Galaxy tab: **API key**, then **Connect** |
 | Workflow, task directory, task text | Plugin storage, per workspace | Workspace tab |
 | Auto-advance switches (on by default) | Plugin storage, per workspace | Auto-advance tab |
+| Implement all outline phases back to back (off by default) | Plugin storage, per workspace | Auto-advance tab |
 | **Sync this workspace** (on by default) | Plugin storage, per workspace | Galaxy tab |
 
 ## Capabilities

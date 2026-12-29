@@ -103,6 +103,32 @@ test('implement counts as done once the outline marks every phase ✅, so the PR
   await worker.deactivate()
 })
 
+test('implement asks for all outline phases back to back when switched on', async () => {
+  await doc('03-research-retries.md')
+  await doc('04-design-discussion-retries.md')
+  await doc('05-structure-outline-retries.md')
+  const worker = await mountWorker(main, { host: host(), events: EVENTS })
+  let state = await worker.request('runner.state')
+  assert.equal(state.allPhases, false)
+  assert.equal(state.next?.prompt, '/rpi implement .agents/artifacts/feature-retries')
+
+  state = await worker.request('runner.configure', { allPhases: true })
+  assert.equal(state.allPhases, true)
+
+  // Oneshot has no outline, so neither the switch nor the request.
+  state = await worker.request('runner.configure', { workflowId: 'oneshot' })
+  assert.equal(state.allPhases, undefined)
+  assert.equal(state.next?.prompt, '/rpi implement .agents/artifacts/feature-retries')
+
+  await worker.request('runner.configure', { workflowId: 'rpi' })
+  await worker.request('runner.start', {})
+  assert.equal(
+    promptOf(launches[0]),
+    '/rpi implement .agents/artifacts/feature-retries; run all phases back to back, leaving manual checks for the final review'
+  )
+  await worker.deactivate()
+})
+
 test('also finds older HumanLayer task directories', async () => {
   await rm(join(root, '.agents/artifacts/feature-retries'), { recursive: true })
   await mkdir(join(root, '.agents/artifacts/newer'), { recursive: true })
