@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { Project, StartRequest, StartView } from '@protocol'
-import { ALICE_KEY, closeTask, json, keysUnder, login, putTask, runnerHeaders, setup, taskState, TOM_KEY, webRequest } from './helpers'
+import { keyRecordKey } from '../src/galaxy-index'
+import {
+  ALICE_KEY,
+  closeTask,
+  json,
+  keyRecord,
+  keysUnder,
+  login,
+  putTask,
+  runnerHeaders,
+  seededStore,
+  setup,
+  taskState,
+  TOM_KEY,
+  webRequest,
+} from './helpers'
 
 type App = Awaited<ReturnType<typeof setup>>['app']
 
@@ -68,6 +83,22 @@ describe('Start requests', () => {
     expect(published).toEqual([])
     expect((await served(app)).start).toBeNull()
     expect((await pressStart(app, 't1', 'tdd')).status).toBe(201)
+  })
+
+  it('a non-owner gets 403 before the phase is read and while a start is waiting', async () => {
+    const { app } = await withTask()
+    const alice = await login(app, ALICE_KEY)
+    expect((await pressStart(app, 't1', 'Bad Phase', alice)).status).toBe(403)
+    expect((await pressStart(app, 't1', undefined, alice)).status).toBe(403)
+    expect((await pressStart(app, 't1', 'tdd')).status).toBe(201)
+    expect((await pressStart(app, 't1', 'tdd', alice)).status).toBe(403)
+  })
+
+  it('a second live key with the owner name can press Start', async () => {
+    const laptopKey = 'rpi_live_tom-laptop-secret'
+    const ctx = await setup(seededStore({ [keyRecordKey('k-tom-2')]: JSON.stringify(keyRecord('k-tom-2', 'tom', laptopKey)) }))
+    await putTask(ctx.app, 't1', taskState())
+    expect((await pressStart(ctx.app, 't1', 'tdd', await login(ctx.app, laptopKey))).status).toBe(201)
   })
 
   it('started: leaves the waiting list, the first answer stands, and a new Start is allowed', async () => {
