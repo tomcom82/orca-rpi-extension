@@ -1,7 +1,7 @@
 # RPI Runner
 
 Start the next phase of a [HumanLayer skills workflow](https://docs.humanlayer.com/guide/skills-workflows)
-in a new agent chat with one press. Phases run with the `rpi` skill; the PR step runs `describe-pr`.
+in a new agent chat with one press. Phases run with the `rpi` skill; the PR step runs `visual-pr`.
 RPI Runner can also send each worktree's task documents to a [galaxy server](../galaxy/README.md),
 where a reviewer reads and comments on them.
 
@@ -16,7 +16,7 @@ where a reviewer reads and comments on them.
 
 ## Requirements
 
-Orca 1.4.259 or later. The phases run the `rpi` and `describe-pr` skills from
+Orca 1.4.259 or later. The phases run the `rpi` and `visual-pr` skills from
 [tomcom82/skills](https://github.com/tomcom82/skills):
 
 ```sh
