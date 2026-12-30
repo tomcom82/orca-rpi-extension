@@ -77,11 +77,17 @@ export type CommentState = 'draft' | 'sent' | 'delivered' | 'resolved'
 export type Comment = {
   id: string
   doc: string
+  /** The line, from 1, where the comment's block starts in the current document: the server moves
+   *  it each time the document is uploaded again. */
   paragraphLine: number
   text: string
   author: string
   createdAt: string
   state: CommentState
+  /** Its paragraph was deleted outright; `paragraphLine` is then the next paragraph. Stays true. */
+  removed: boolean
+  /** The text of the block when the comment was written; null for comments from before quotes. */
+  quote: string | null
 }
 
 /** A sent review, as RPI Runner reads it from `GET /api/inbox`. */

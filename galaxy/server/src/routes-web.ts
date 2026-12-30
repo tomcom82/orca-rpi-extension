@@ -23,6 +23,8 @@ import {
 
 /** Longest comment accepted. */
 export const MAX_COMMENT_CHARS = 10_000
+/** Longest quote kept with a comment; a longer one is cut. */
+export const MAX_QUOTE_CHARS = 2_000
 const TEXT_ERROR = `text must be 1 to ${MAX_COMMENT_CHARS} characters`
 
 /** The body's comment text, trimmed, or null when it is missing, empty or too long. */
@@ -87,6 +89,8 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
     const doc = body?.doc
     const line = body?.paragraphLine
     const text = commentText(body)
+    // The block's text as the lead saw it; anything but a string is no quote.
+    const quote = typeof body?.quote === 'string' ? body.quote.slice(0, MAX_QUOTE_CHARS) : null
     // The person signed in; an `author` in the body is ignored.
     const author = c.get('person')
     if (typeof doc !== 'string' || !DOC_NAME_PATTERN.test(doc)) return c.json({ error: 'bad document name' }, 400)
@@ -97,7 +101,7 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
     if (!text) return c.json({ error: TEXT_ERROR }, 400)
 
     const at = now()
-    const comment: CommentRecord = { id: newId(), doc, paragraphLine: line, text, author, createdAt: at.toISOString() }
+    const comment: CommentRecord = { id: newId(), doc, paragraphLine: line, text, author, createdAt: at.toISOString(), removed: false, quote }
     const key = commentKey(task.id, doc, at, comment.id)
     if (!(await store.putIfAbsent(key, JSON.stringify(comment, null, 2), 'application/json'))) {
       return c.json({ error: 'comment id already used; send it again' }, 409)

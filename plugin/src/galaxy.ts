@@ -673,7 +673,9 @@ export function startGalaxySync(orca: OrcaWorkerApi, hooks?: GalaxyHooks): Galax
       `\`${review.doc}\` in this task directory and save the document.`
     ]
     review.comments.forEach((comment, i) => {
-      const paragraph = paragraphAt(lines, comment.paragraphLine)
+      // The text the lead saw; the local file only for comments without a quote (older comments, or
+      // a server from before quotes).
+      const paragraph = comment.quote ?? paragraphAt(lines, comment.paragraphLine)
       out.push('', `## ${i + 1}. Line ${comment.paragraphLine}`, '')
       out.push(paragraph ? paragraph.split('\n').map((l) => `> ${l}`.trimEnd()).join('\n') : '> (this line is no longer in the document)')
       out.push('', comment.text, '', `— ${comment.author}, ${comment.createdAt}`)
