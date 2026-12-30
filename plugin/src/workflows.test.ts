@@ -140,12 +140,12 @@ test('describes a workflow the way the rpi skill expects', () => {
   assert.equal(describeFlow(findWorkflow('prd')), 'PRD then TDD then outline then implement')
 })
 
-test('prompts name the task directory and flow; the PR step runs describe-pr', () => {
+test('prompts name the task directory and flow; the PR step runs visual-pr', () => {
   const ctx = { sigil: '/', taskDir: '.agents/artifacts/x', flow: 'TDD then implement', task: '' }
   assert.equal(phaseById('research')!.prompt(ctx), '/rpi research .agents/artifacts/x; flow: TDD then implement')
   assert.equal(phaseById('structure-outline')!.prompt(ctx), '/rpi make an outline .agents/artifacts/x')
   assert.equal(phaseById('implement')!.prompt(ctx), '/rpi implement .agents/artifacts/x')
-  assert.equal(phaseById('pr')!.prompt({ ...ctx, sigil: '$' }), '$describe-pr')
+  assert.equal(phaseById('pr')!.prompt({ ...ctx, sigil: '$' }), '$visual-pr')
   assert.equal(
     phaseById('research-questions')!.prompt({ ...ctx, taskDir: null, task: '  Add retries  ' }),
     '/rpi research questions; flow: TDD then implement\n\nAdd retries'

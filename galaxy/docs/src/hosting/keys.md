@@ -38,7 +38,7 @@ Two keys with the same name are the same person to the galaxy: either can write 
 | Used by | Can |
 | --- | --- |
 | RPI Runner | Create and update tasks, send their documents and close them. Only tasks the key's owner created, and only while they are open. Read the owner's review inbox and start requests, and answer them. |
-| The website, after sign-in | See every open task, read every document, comment on any task, send reviews and start requests. Edit or delete drafts that are not sent yet. |
+| The website, after sign-in | See every open task, read every document, comment on any task and send reviews; start the next phase of their own tasks. Edit or delete drafts that are not sent yet. |
 
 See [API](/reference/api.html) for the endpoints.
 

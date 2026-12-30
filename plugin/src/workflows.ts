@@ -138,7 +138,7 @@ export const PHASES: readonly Phase[] = [
     id: 'pr',
     title: 'Pull request',
     short: 'PR',
-    prompt: (ctx) => `${ctx.sigil}describe-pr`
+    prompt: (ctx) => `${ctx.sigil}visual-pr`
   },
   // EGM (https://github.com/google/elephant-goldfish-model): every phase ends with a sign-off.
   {

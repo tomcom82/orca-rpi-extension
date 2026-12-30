@@ -63,7 +63,7 @@ Each phase has its own prompt, built from the workflow, the task directory and t
 | TDD | `/rpi make a TDD <dir>; flow: <flow>` |
 | Structure outline | `/rpi make an outline <dir>` |
 | Implement | `/rpi implement <dir>` (+ your task in Oneshot) |
-| Pull request | `/describe-pr` |
+| Pull request | `/visual-pr` |
 
 `<flow>` names the workflow's phases after Research, up to Implement: `design discussion then outline then implement` for RPI, `PRD then TDD then outline then implement` for PRD-Oriented. `<dir>` is left out for a new task, so the skill picks the directory. EGM prompts call the `egm:egm-*` skills instead; see [Workflows](/workflows/index.html#phase-notes).
 

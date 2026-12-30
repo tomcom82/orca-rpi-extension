@@ -8,7 +8,7 @@ Install RPI Runner in Orca, run the first phase of a task, and connect to a gala
 | --- | --- |
 | Orca 1.4.259 or later | RPI Runner is an Orca plugin and starts each phase through the `orca` CLI. |
 | Claude Code or Codex | The agent that runs each phase. Pick it in the plugin settings. |
-| The `rpi` and `describe-pr` skills | Every phase prompt calls one of them. |
+| The `rpi` and `visual-pr` skills | Every phase prompt calls one of them. |
 | The `egm` Claude Code plugin | Only for the [EGM workflow](/workflows/index.html#egm). |
 
 Install the skills:
