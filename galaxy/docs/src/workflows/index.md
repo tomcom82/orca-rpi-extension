@@ -52,7 +52,7 @@ The exact prompt of each phase is listed in [How RPI Runner works](/runner/index
 
 **Implement** works through the outline's phases. It counts as done once started, or when every `## Phase N` heading in the outline is marked `## ✅ Phase N`, as after implementing in a chat outside RPI Runner. In Oneshot it is the first phase, so its prompt carries your task description.
 
-**Pull request** runs `visual-pr` to create the pull request and write its description, with a short visual outline of the change. It saves the description outside the repository, so it adds no task directory. Once it has started, a synced task links its pull request on the galaxy.
+**Pull request** runs `visual-pr` to create the pull request and write its description, with a short visual outline of the change. It saves the description as `pr-description.md` in the task directory, so a synced task shows it on the galaxy; without a task it goes to `.agents/pr-descriptions/`, which is no task directory. Once it has started, a synced task links its pull request on the galaxy.
 
 **Brainstorm**, **Draft design**, **Goldfish review** and **Implement** (EGM) follow the [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model). They need the `egm` Claude Code plugin ([Getting started](/getting-started.html#_1-check-the-requirements)), and each prompt carries `EGM artifact directory: <task dir>` so EGM's working files land in the task directory:
 
