@@ -213,7 +213,7 @@ test('Oneshot implements from the task, then opens the PR', async () => {
   await worker.request('runner.start', { task: 'Fix the typo in the README' })
   assert.equal(promptOf(launches[0]), '/rpi implement\n\nFix the typo in the README')
   const { state } = await worker.request('runner.start', {})
-  assert.equal(promptOf(launches[1]), '/describe-pr')
+  assert.equal(promptOf(launches[1]), '/visual-pr')
   assert.equal(state.next, null)
   await worker.deactivate()
 })
