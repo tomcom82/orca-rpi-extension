@@ -18,7 +18,7 @@ Every error body is JSON: `{ "error": "<message>" }`.
 | --- | --- |
 | 400 | Bad id, name or body |
 | 401 | Missing, unknown or revoked API key, or not signed in. RPI Runner reads 401 as a revoked key. |
-| 403 | The task belongs to another owner, or a browser write came from another site (`Sec-Fetch-Site` not `same-origin` or `none`) |
+| 403 | The task belongs to another owner (also for Start on the website), or a browser write came from another site (`Sec-Fetch-Site` not `same-origin` or `none`) |
 | 404 | Unknown task, document, comment or start request. **Any unknown `/api` path also answers 404, never 401.** |
 | 409 | The task is closed, or the action conflicts (a draft already sent, a start already waiting) |
 | 413 | Body too large |
@@ -80,7 +80,7 @@ All need the API key and protocol header. A key writes only its owner's tasks, a
 
 ## Website endpoints
 
-All need a session. Anyone signed in may read and comment on any open task.
+All need a session. Anyone signed in may read and comment on any open task; only its owner may start its next phase.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ All need a session. Anyone signed in may read and comment on any open task.
 | `PATCH /api/tasks/:taskId/comments/:commentId` | `{ text }` | The draft with its new text. 409 once sent. |
 | `DELETE /api/tasks/:taskId/comments/:commentId` | | 204. 409 once sent. |
 | `POST /api/tasks/:taskId/reviews` | `{ doc }` | 201 and the `Review`: every draft of that document. 400 when there are none. |
-| `POST /api/tasks/:taskId/starts` | `{ phase }` | 201 and the start request. 409 while another waits. |
+| `POST /api/tasks/:taskId/starts` | `{ phase }` | 201 and the start request. 403 unless the signed-in name is the task's owner. 409 while another waits. |
 | `GET /api/events` | | Server-Sent Events, below |
 
 ### Live events

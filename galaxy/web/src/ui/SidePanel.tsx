@@ -24,6 +24,7 @@ import {
   type ProjectView,
 } from '../state'
 import { person, visibleProjects } from '../people'
+import { me } from '../session'
 import { CommentList } from './CommentList'
 import { RESULT_TEXT, safeResult, sliceDoc } from './PhasePie'
 
@@ -173,8 +174,8 @@ function PlanetDocs({ task }: { task: TaskView | undefined }) {
   )
 }
 
-/** Start <next phase>: RPI Runner in that worktree starts it as its own Start button would. Shows
- *  the request waiting, and why RPI Runner refused one. */
+/** Start <next phase>: RPI Runner in that worktree starts it as its own Start button would. Only the
+ *  task's owner gets the button; everyone sees the request waiting, and why RPI Runner refused one. */
 function StartNext({ task }: { task: TaskView }) {
   const [error, setError] = useState<string | null>(null)
   const [pressed, setPressed] = useState(false)
@@ -203,9 +204,15 @@ function StartNext({ task }: { task: TaskView }) {
   }
   return (
     <>
-      <button type="button" class="primary start" data-start-phase={next.id} disabled={pressed} onClick={() => void press(next.id)}>
-        ▶ Start {next.title}
-      </button>
+      {task.owner === me.value ? (
+        <button type="button" class="primary start" data-start-phase={next.id} disabled={pressed} onClick={() => void press(next.id)}>
+          ▶ Start {next.title}
+        </button>
+      ) : (
+        <p class="hint" data-start="owner-only">
+          Only <span class="who">{task.owner}</span> can start <b>{next.title}</b>.
+        </p>
+      )}
       {start?.state === 'refused' && start.phase === next.id && (
         <p class="hint error" data-start="refused">
           RPI Runner did not start {phaseTitle(start.phase)}: {start.reason}

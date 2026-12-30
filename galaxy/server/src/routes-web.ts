@@ -189,11 +189,14 @@ export function webRoutes(deps: Deps): Hono<WebEnv> {
     return c.body(null, 204)
   })
 
-  /** Start <phase>: asks RPI Runner to start the task's next phase, as its Start button would. One
-   *  request waits at a time; RPI Runner answers started, or refused with the reason. */
+  /** Start <phase>: asks RPI Runner to start the task's next phase, as its Start button would. Only
+   *  the task's owner may ask. One request waits at a time; RPI Runner answers started, or refused
+   *  with the reason. */
   r.post('/tasks/:taskId/starts', auth, sameOrigin, limit, async (c) => {
     const task = commentable(c, c.req.param('taskId'))
     if (task instanceof Response) return task
+    // The agent runs on the owner's machine: nobody else starts its work.
+    if (task.owner !== c.get('person')) return c.json({ error: 'only the task owner can start its next phase' }, 403)
     const body = (await c.req.json().catch(() => null)) as { phase?: unknown } | null
     const phase = body?.phase
     if (typeof phase !== 'string' || !PHASE_ID_PATTERN.test(phase)) return c.json({ error: 'bad phase' }, 400)

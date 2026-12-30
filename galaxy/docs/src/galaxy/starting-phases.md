@@ -1,6 +1,6 @@
 # Starting phases
 
-You can start a task's next phase from the galaxy. RPI Runner in the owner's Orca starts it as its own **Start** button would, in a new agent chat in that worktree.
+You can start your own task's next phase from the galaxy. RPI Runner in the owner's Orca starts it as its own **Start** button would, in a new agent chat in that worktree.
 
 ## Start the next phase
 
@@ -13,6 +13,7 @@ The button offers the phase after the task's furthest done phase. It does not sh
 
 | Situation | Why |
 | --- | --- |
+| You are not the task's owner | Only the owner starts a phase: the agent runs in their Orca. The panel says "Only `<owner>` can start `<phase>`." |
 | The task has no done phase yet | The first phase needs a task description, which you give in Orca. |
 | An agent in the worktree is working | Wait for it to finish. |
 | Every phase is done | There is nothing to start. |
@@ -36,4 +37,4 @@ A refused request is answered once. Press Start again to send a new one.
 
 - The task owner's Orca is running, with **Sync to galaxy server** on and connected. Requests wait on the server until then.
 - The worktree is still open in Orca.
-- You are signed in to the galaxy. Anyone signed in can start a phase of any task, not only their own.
+- You are signed in to the galaxy with the key whose name owns the task, the same name RPI Runner syncs as. Anyone else signed in sees the request waiting and why RPI Runner refused one, but cannot start a phase.
