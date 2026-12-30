@@ -1,6 +1,7 @@
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { me } from '../src/session'
 import { applyEvent, openPlanet, reader, setGalaxy, view } from '../src/state'
 import { SidePanel } from '../src/ui/SidePanel'
 import { reset, task } from './fixtures'
@@ -94,6 +95,24 @@ describe('SidePanel', () => {
     expect(root.querySelector('[data-start="refused"]')?.textContent).toContain('TDD is not the next phase')
     expect(root.querySelector('[data-start-phase]')).not.toBeNull()
     vi.unstubAllGlobals()
+  })
+
+  it('only the task owner gets Start; anyone else sees who can, and still sees a waiting request', () => {
+    setGalaxy([{ name: 'orca-rpi-extension', tasks: [task('a', { workflow: 'prd', phase: 'prd', ready: true })] }])
+    openPlanet('a')
+    act(() => render(<SidePanel />, root))
+    expect(root.querySelector('[data-start-phase="tdd"]')).not.toBeNull()
+    expect(root.querySelector('[data-start="owner-only"]')).toBeNull()
+
+    act(() => {
+      me.value = 'alice'
+    })
+    expect(root.querySelector('[data-start-phase]')).toBeNull()
+    expect(root.querySelector('[data-start="owner-only"]')?.textContent).toBe('Only tom can start TDD.')
+
+    act(() => applyEvent({ type: 'start.changed', taskId: 'a', start: { id: 's1', phase: 'tdd', createdAt: '', state: 'waiting', reason: null } }))
+    expect(root.querySelector('[data-start="waiting"]')?.textContent).toContain('Waiting for RPI Runner to start TDD')
+    expect(root.querySelector('[data-start="owner-only"]')).toBeNull()
   })
 
   it('no Start while an agent works, before the first phase, or after the last', () => {
