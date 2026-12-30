@@ -163,13 +163,13 @@ describe('a session that ends', () => {
 
   it('a 401 from posting a comment shows the login card', async () => {
     vi.stubGlobal('fetch', async () => reply({ error: 'not signed in' }, 401))
-    await expect(postComment('t1', 'doc.md', 1, 'hi')).rejects.toThrow('Could not save the comment: not signed in')
+    await expect(postComment('t1', 'doc.md', 1, 'hi', 'Para.')).rejects.toThrow('Could not save the comment: not signed in')
     expect(me.value).toBeNull()
   })
 
   it('other failures keep the person signed in', async () => {
     vi.stubGlobal('fetch', async () => reply({ error: 'task is closed' }, 409))
-    await expect(postComment('t1', 'doc.md', 1, 'hi')).rejects.toThrow('Could not save the comment: task is closed')
+    await expect(postComment('t1', 'doc.md', 1, 'hi', 'Para.')).rejects.toThrow('Could not save the comment: task is closed')
     await expect(loadGalaxy()).rejects.toThrow()
     expect(me.value).toBe('tom')
   })

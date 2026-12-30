@@ -6,14 +6,37 @@ import { bodyLimit } from 'hono/body-limit'
 import { DOC_NAME_PATTERN, RESULT_URL_PATTERN, TASK_ID_PATTERN, type TaskState, type TaskView } from '@protocol'
 import type { Deps } from './app'
 import { runnerAuth, type RunnerEnv } from './auth'
-import { COMMENT_ID_PATTERN, docKey, markerKey, startAnswerKey, taskKey, type Marker, type StartAnswer } from './galaxy-index'
+import {
+  anchorKey,
+  COMMENT_ID_PATTERN,
+  docKey,
+  markerKey,
+  startAnswerKey,
+  taskKey,
+  type AnchorRecord,
+  type Marker,
+  type StartAnswer,
+} from './galaxy-index'
+import { lineMap } from './line-map'
 import { repoName } from './repo-name'
 
 /** Largest document or task body accepted. */
 export const MAX_BODY_BYTES = 2 * 1024 * 1024
 
-export function runnerRoutes({ store, index, events, presence, now }: Deps): Hono<RunnerEnv> {
+export function runnerRoutes({ store, index, events, presence, now, newId }: Deps): Hono<RunnerEnv> {
   const r = new Hono<RunnerEnv>()
+  /** The last upload of each `<taskId>/<doc>`: uploads of one document run one at a time, so each
+   *  diffs against the version the one before it stored. */
+  const uploads = new Map<string, Promise<unknown>>()
+  function oneAtATime<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const result = (uploads.get(key) ?? Promise.resolve()).then(run)
+    const settled = result.catch(() => undefined)
+    uploads.set(key, settled)
+    void settled.then(() => {
+      if (uploads.get(key) === settled) uploads.delete(key)
+    })
+    return result
+  }
   // Per route, not r.use('*'): mounted under /api, a wildcard would also guard the website's routes.
   // The website guards its routes the same way (webAuth, in routes-web.ts).
   // Every accepted call marks its owner's RPI Runner as syncing.
@@ -57,7 +80,32 @@ export function runnerRoutes({ store, index, events, presence, now }: Deps): Hon
     const task = writable(c, taskId)
     if (task instanceof Response) return task
     if (!task) return c.json({ error: 'unknown task: PUT the task first' }, 404)
-    await store.put(docKey(taskId, name), await c.req.text(), 'text/markdown; charset=utf-8')
+    const text = await c.req.text()
+    // The document first, then the anchor: if this fails halfway, a retry diffs the new text against
+    // itself and moves nothing a second time.
+    const anchored = await oneAtATime(`${taskId}/${name}`, async () => {
+      const key = docKey(taskId, name)
+      const old = await store.get(key)
+      await store.put(key, text, 'text/markdown; charset=utf-8')
+      if (old === null || old === text) return true
+      const map = lineMap(old, text)
+      const lines: AnchorRecord['lines'] = {}
+      for (const comment of index.commentList(taskId, name)) {
+        const target = map(comment.paragraphLine)
+        const removed = target.removed || comment.removed
+        if (target.line !== comment.paragraphLine || removed !== comment.removed) lines[comment.id] = { line: target.line, removed }
+      }
+      if (!Object.keys(lines).length) return true
+      const at = now()
+      const anchor: AnchorRecord = { id: newId(), doc: name, lines, createdAt: at.toISOString() }
+      if (!(await store.putIfAbsent(anchorKey(taskId, name, at, anchor.id), JSON.stringify(anchor, null, 2), 'application/json'))) {
+        return false
+      }
+      index.apply({ kind: 'anchor', taskId, lines })
+      events.publish({ type: 'comments.changed', taskId, doc: name })
+      return true
+    })
+    if (!anchored) return c.json({ error: 'anchor id already used; send it again' }, 409)
     return c.body(null, 204)
   })
 

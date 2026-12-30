@@ -18,6 +18,10 @@ export type ReviewRecord = { id: string; doc: string; commentIds: string[]; crea
 /** tasks/<id>/comments/<doc>/<time>-edit-<eid>.json: new text for a draft; the newest edit wins. */
 export type EditRecord = { id: string; doc: string; commentId: string; text: string; createdAt: string }
 
+/** tasks/<id>/comments/<doc>/<time>-anchor-<aid>.json: the new line of each comment that moved when
+ *  the document was uploaded again; the newest wins. */
+export type AnchorRecord = { id: string; doc: string; lines: Record<string, { line: number; removed: boolean }>; createdAt: string }
+
 /** tasks/<id>/starts/<time>-<sid>.json: the lead pressed Start <phase> on the website. */
 export type StartRecord = { id: string; phase: string; createdAt: string }
 /** RPI Runner's answer, `<sid>.started` or `<sid>.refused` beside it; refused carries the reason. */
@@ -39,6 +43,7 @@ export type IndexWrite =
   | { kind: 'comment'; taskId: string; comment: CommentRecord }
   | { kind: 'review'; taskId: string; review: ReviewRecord }
   | { kind: 'edit'; taskId: string; commentId: string; text: string }
+  | { kind: 'anchor'; taskId: string; lines: AnchorRecord['lines'] }
   | { kind: 'marker'; taskId: string; commentId: string; marker: Marker }
   | { kind: 'start'; taskId: string; start: StartRecord }
   | { kind: 'startAnswer'; taskId: string; startId: string; answer: StartAnswer }
@@ -55,6 +60,8 @@ export const reviewKey = (taskId: string, doc: string, at: Date, id: string) =>
   `${commentDir(taskId, doc)}/${keyTime(at)}-review-${id}.json`
 export const editKey = (taskId: string, doc: string, at: Date, id: string) =>
   `${commentDir(taskId, doc)}/${keyTime(at)}-edit-${id}.json`
+export const anchorKey = (taskId: string, doc: string, at: Date, id: string) =>
+  `${commentDir(taskId, doc)}/${keyTime(at)}-anchor-${id}.json`
 export const markerKey =(taskId: string, doc: string, commentId: string, marker: Marker) =>
   `${commentDir(taskId, doc)}/${commentId}.${marker}`
 export const startKey = (taskId: string, at: Date, id: string) => `tasks/${taskId}/starts/${keyTime(at)}-${id}.json`
@@ -105,9 +112,10 @@ export class GalaxyIndex {
       if (task) index.tasks.set(match[1]!, { ...task, id: match[1]!, closedAt: task.closedAt ?? null })
     }
     // Comments of open tasks only: a closed task's comments stay in the archive, never delivered.
-    // Keys come in order, so comments, reviews and edits are oldest first. Edits wait until every
-    // comment is in: within one millisecond `<time>-edit-…` sorts before `<time>-<cid>.json`.
-    const edits: IndexWrite[] = []
+    // Keys come in order, so comments, reviews, edits and anchors are oldest first. Edits and anchors
+    // wait until every comment is in, then replay in key order: within one millisecond
+    // `<time>-edit-…` and `<time>-anchor-…` sort before `<time>-<cid>.json`.
+    const later: IndexWrite[] = []
     for (const { taskId, name, key } of commentKeys) {
       const task = index.tasks.get(taskId)
       if (!task || task.closedAt) continue
@@ -117,18 +125,23 @@ export class GalaxyIndex {
         continue
       }
       if (!name.endsWith('.json')) continue
-      const body = parse<CommentRecord & ReviewRecord & EditRecord>(await store.get(key))
+      const body = parse<CommentRecord & ReviewRecord & EditRecord & AnchorRecord>(await store.get(key))
       if (!body?.id || !body.doc) continue
-      if (typeof body.commentId === 'string' && typeof body.text === 'string') {
-        edits.push({ kind: 'edit', taskId, commentId: body.commentId, text: body.text })
+      if (body.lines && typeof body.lines === 'object' && !Array.isArray(body.lines)) {
+        later.push({ kind: 'anchor', taskId, lines: body.lines })
+      } else if (typeof body.commentId === 'string' && typeof body.text === 'string') {
+        later.push({ kind: 'edit', taskId, commentId: body.commentId, text: body.text })
       } else if (Array.isArray(body.commentIds)) {
         index.apply({ kind: 'review', taskId, review: { id: body.id, doc: body.doc, commentIds: body.commentIds, createdAt: body.createdAt } })
       } else if (typeof body.paragraphLine === 'number' && typeof body.text === 'string') {
         const { id, doc, paragraphLine, text, author, createdAt } = body
-        index.apply({ kind: 'comment', taskId, comment: { id, doc, paragraphLine, text, author, createdAt } })
+        // Comments written before anchoring have no `removed`, and those before quotes no `quote`.
+        const removed = body.removed === true
+        const quote = typeof body.quote === 'string' ? body.quote : null
+        index.apply({ kind: 'comment', taskId, comment: { id, doc, paragraphLine, text, author, createdAt, removed, quote } })
       }
     }
-    for (const edit of edits) index.apply(edit)
+    for (const write of later) index.apply(write)
     for (const { taskId, name, key } of startKeys) {
       const task = index.tasks.get(taskId)
       if (!task || task.closedAt) continue
@@ -188,6 +201,14 @@ export class GalaxyIndex {
         const comments = this.commentsOf(write.taskId).comments
         const comment = comments.get(write.commentId)
         if (comment) comments.set(write.commentId, { ...comment, text: write.text })
+        return
+      }
+      case 'anchor': {
+        const comments = this.commentsOf(write.taskId).comments
+        for (const [commentId, { line, removed }] of Object.entries(write.lines)) {
+          const comment = comments.get(commentId)
+          if (comment && typeof line === 'number') comments.set(commentId, { ...comment, paragraphLine: line, removed: removed === true })
+        }
         return
       }
       case 'marker':

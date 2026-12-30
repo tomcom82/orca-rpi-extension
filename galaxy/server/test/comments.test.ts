@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Comment, Review } from '@protocol'
 import { GalaxyIndex, markerKey } from '../src/galaxy-index'
+import { MAX_QUOTE_CHARS } from '../src/routes-web'
 import type { BlobStore } from '../src/store'
 import {
   ALICE_KEY,
@@ -45,6 +46,8 @@ describe('POST /api/tasks/:taskId/comments', () => {
       author: 'tom',
       createdAt: '2026-12-21T10:00:00.000Z',
       state: 'draft',
+      removed: false,
+      quote: null,
     }
     expect(await res.json()).toEqual(expected)
     expect(await keysUnder(store, 'tasks/t1/comments/')).toEqual([
@@ -88,6 +91,27 @@ describe('POST /api/tasks/:taskId/comments', () => {
     expect((await postComment(app, 't1', { ...ok, paragraphLine: 1.5 })).status).toBe(400)
     expect((await postComment(app, 't1', { ...ok, text: '   ' })).status).toBe(400)
     expect((await postComment(app, 'nope', ok)).status).toBe(404)
+  })
+
+  it('keeps the quote of the block, cut to MAX_QUOTE_CHARS; anything but a string is no quote; a rebuild keeps it', async () => {
+    const { app, store } = await withTask()
+    const posted = async (quote: unknown) =>
+      json<Comment>(await postComment(app, 't1', { doc: PRD, paragraphLine: 3, text: 'x', quote }))
+    expect((await posted('A team runs agents.')).quote).toBe('A team runs agents.')
+    expect((await posted('a'.repeat(MAX_QUOTE_CHARS + 50))).quote).toBe('a'.repeat(MAX_QUOTE_CHARS))
+    expect((await posted(42)).quote).toBeNull()
+    expect((await posted(undefined)).quote).toBeNull()
+    const quotes = (await comments(app)).map((c) => c.quote)
+    expect(quotes).toEqual(['A team runs agents.', 'a'.repeat(MAX_QUOTE_CHARS), null, null])
+    expect((await GalaxyIndex.load(store)).commentList('t1').map((c) => c.quote)).toEqual(quotes)
+  })
+
+  it('reads a stored comment from before quotes and anchors as quote null, not removed', async () => {
+    const { store } = await withTask()
+    const old = { id: 'old', doc: PRD, paragraphLine: 3, text: 'x', author: 'tom', createdAt: '2026-12-01T00:00:00.000Z' }
+    await store.putIfAbsent('tasks/t1/comments/04-prd-3d-artifact-viewer/2026-12-01T00-00-00-000Z-old.json', JSON.stringify(old), 'application/json')
+    const index = await GalaxyIndex.load(store)
+    expect(index.commentList('t1')).toEqual([{ ...old, removed: false, quote: null, state: 'draft' }])
   })
 
   it('refuses comments on a closed task', async () => {

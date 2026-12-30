@@ -12,7 +12,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import { postComment } from '../api'
-import type { Block } from '../markdown'
+import { blockAt, type Block } from '../markdown'
 import { noteReaderLine } from '../router'
 import { back, pendingLine, reader, readerBlocks, taskName, tasks } from '../state'
 import { CommentBox } from './CommentBox'
@@ -298,8 +298,11 @@ export function Reader({ taskId, doc }: { taskId: string; doc: string }) {
   const open = new Map<number, number>()
   const resolved = new Map<number, number>()
   for (const c of comments) {
+    // A comment marks the block its line falls in: after a revision that may be inside a block.
+    const line = blockAt(list, c.paragraphLine)?.line
+    if (line === undefined) continue
     const counts = c.state === 'resolved' ? resolved : open
-    counts.set(c.paragraphLine, (counts.get(c.paragraphLine) ?? 0) + 1)
+    counts.set(line, (counts.get(line) ?? 0) + 1)
   }
 
   // A reloaded URL names the line it was scrolled to: go there once the blocks are drawn.
@@ -307,7 +310,7 @@ export function Reader({ taskId, doc }: { taskId: string; doc: string }) {
     const line = pendingLine.value
     if (line === null || !list.length) return
     pendingLine.value = null
-    const target = list.filter((b) => b.line <= line).pop()
+    const target = blockAt(list, line)
     if (target) blockElement(target.line)?.scrollIntoView({ block: 'start' })
   }, [list])
 
@@ -402,7 +405,7 @@ export function Reader({ taskId, doc }: { taskId: string; doc: string }) {
                 <CommentBox
                   onCancel={() => setEditing(null)}
                   onSave={async (value) => {
-                    await postComment(taskId, doc, b.line, value)
+                    await postComment(taskId, doc, b.line, value, b.text)
                     setEditing(null)
                   }}
                 />
