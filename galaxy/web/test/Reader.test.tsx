@@ -18,8 +18,15 @@ let requests: { url: string; method: string; body: unknown }[] = []
 /** What the stand-in server answers GET comments with. */
 let serverComments: Comment[] = []
 
-function comment(id: string, paragraphLine: number, state: Comment['state'], text = `comment ${id}`, author = 'lead'): Comment {
-  return { id, doc: DOC, paragraphLine, text, author, createdAt: '2026-12-21T10:00:00.000Z', state }
+function comment(
+  id: string,
+  paragraphLine: number,
+  state: Comment['state'],
+  text = `comment ${id}`,
+  author = 'lead',
+  extra: Partial<Comment> = {},
+): Comment {
+  return { id, doc: DOC, paragraphLine, text, author, createdAt: '2026-12-21T10:00:00.000Z', state, removed: false, quote: null, ...extra }
 }
 
 function reply(body: unknown, status = 200): Response {
@@ -48,8 +55,8 @@ beforeEach(() => {
       return new Response(null, { status: 204 })
     }
     if (url.endsWith('/comments')) {
-      const body = JSON.parse(init!.body as string) as { paragraphLine: number; text: string }
-      const saved = comment(`c${serverComments.length + 1}`, body.paragraphLine, 'draft', body.text)
+      const body = JSON.parse(init!.body as string) as { paragraphLine: number; text: string; quote: string }
+      const saved = comment(`c${serverComments.length + 1}`, body.paragraphLine, 'draft', body.text, 'lead', { quote: body.quote })
       serverComments = [...serverComments, saved]
       return reply(saved, 201)
     }
@@ -453,7 +460,7 @@ describe('Reader', () => {
     expect(requests.find((r) => r.method === 'POST')).toEqual({
       url: '/api/tasks/a/comments',
       method: 'POST',
-      body: { doc: DOC, paragraphLine: 7, text: 'Name the star colour.' },
+      body: { doc: DOC, paragraphLine: 7, text: 'Name the star colour.', quote: 'Stars are projects.' },
     })
     const listed = root.querySelector('[data-comment="c1"]')!
     expect(listed.textContent).toContain('line 7 · Stars are projects.')
@@ -468,10 +475,35 @@ describe('Reader', () => {
     expect([by('a1'), by('a2')]).toEqual(['Tom', 'Laurens'])
   })
 
-  it('marks a comment "paragraph changed" when its line is gone', () => {
-    open([comment('c1', 5, 'delivered'), comment('c2', 6, 'delivered')])
-    expect(root.querySelector('[data-comment="c1"] .quote')?.textContent).toBe('line 5 · A team runs agents.')
-    expect(root.querySelector('[data-comment="c2"] .quote')?.textContent).toBe('line 6 · paragraph changed')
+  it('marks a comment "paragraph changed" when no block holds its line and it has no quote', () => {
+    open([comment('c1', 5, 'delivered'), comment('c2', 1, 'delivered'), comment('c3', 1, 'delivered', 'x', 'lead', { quote: 'Old intro.' })], `\n\n${TEXT}`)
+    expect(root.querySelector('[data-comment="c1"] .quote')?.textContent).toBe('line 5 · Problem')
+    expect(root.querySelector('[data-comment="c2"] .quote')?.textContent).toBe('line 1 · paragraph changed')
+    expect(root.querySelector('[data-comment="c3"] .quote')?.textContent).toBe('line 1 · Old intro.')
+  })
+
+  it('a comment on a line inside a block marks that block and quotes it', () => {
+    const scrolled: string[] = []
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.getAttribute('data-blk') ?? '')
+    }
+    try {
+      open([comment('c1', 6, 'delivered')], ['# PRD', '', '## Problem', '', 'A team runs', 'agents daily.', ''].join('\n'))
+      expect(block(5).classList.contains('has')).toBe(true)
+      expect(block(5).querySelector('.count')?.textContent).toBe('1')
+      expect(root.querySelector('[data-comment="c1"] .quote')?.textContent).toContain('line 6 · A team runs')
+      act(() => (root.querySelector('[data-comment="c1"]') as HTMLElement).click())
+      expect(scrolled).toEqual(['5'])
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
+    }
+  })
+
+  it('a comment whose paragraph was removed shows its quote marked "removed", its marker on the next block', () => {
+    open([comment('c1', 7, 'resolved', 'Cut this.', 'lead', { removed: true, quote: 'An old paragraph.' })])
+    expect(root.querySelector('[data-comment="c1"] .quote')?.textContent).toBe('line 7 · An old paragraph. removed')
+    expect(root.querySelector('[data-comment="c1"] .quote .changed')?.textContent).toBe('removed')
+    expect(block(7).classList.contains('resolved')).toBe(true)
   })
 
   it('shows each state as in the mockup; a resolved block is marked green, not yellow', () => {

@@ -727,8 +727,8 @@ test('in EGM a found PR wins over the design doc', async () => {
 const PRD = '04-prd-x.md'
 const PRD_TEXT = '# PRD\n\n## Problem\n\nA team runs agents\nin many worktrees.\n'
 
-function comment(id: string, paragraphLine: number, text: string): Comment {
-  return { id, doc: PRD, paragraphLine, text, author: 'lead', createdAt: '2026-12-21T10:00:00.000Z', state: 'sent' }
+function comment(id: string, paragraphLine: number, text: string, quote: string | null = null): Comment {
+  return { id, doc: PRD, paragraphLine, text, author: 'lead', createdAt: '2026-12-21T10:00:00.000Z', state: 'sent', removed: false, quote }
 }
 
 /** A worktree whose PRD is ready, with a review of it in the inbox. */
@@ -780,6 +780,18 @@ test('an inbox review is written to the task, launched once with the iterate pro
   assert.equal(lastState().ready, false)
   // The review file never syncs back.
   assert.ok(!docPuts().some((name) => name.includes('r1')))
+  await worker.deactivate()
+})
+
+test('a comment with a quote is quoted verbatim, whatever the local file holds at its line; one without falls back to the file', async () => {
+  const { worker } = await readyWithReview()
+  inbox[0].comments = [comment('c1', 5, 'Say who the lead is.', '- Only this item.\n  and its second line'), comment('c2', 3, 'Rename this section.')]
+  await poll()
+
+  const file = await readFile(join(worktree, REVIEW_FILE), 'utf8')
+  assert.match(file, /## 1\. Line 5\n\n> - Only this item\.\n>   and its second line\n\nSay who the lead is\./)
+  assert.ok(!file.includes('A team runs agents'))
+  assert.match(file, /## 2\. Line 3\n\n> ## Problem\n\nRename this section\./)
   await worker.deactivate()
 })
 

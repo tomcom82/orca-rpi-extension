@@ -81,6 +81,16 @@ export function blocks(source: string): Block[] {
   return out.filter((b) => b.line > 0)
 }
 
+/** The block a line falls in: the last block starting at or before it. */
+export function blockAt(list: Block[], line: number): Block | undefined {
+  let found: Block | undefined
+  for (const b of list) {
+    if (b.line > line) break
+    found = b
+  }
+  return found
+}
+
 function block(first: Token, tag: string, html: string, part: Token[]): Block {
   const out: Block = { line: first.map ? first.map[0] + 1 : 0, tag, html, text: plainText(part) }
   if (first.type === 'fence' && first.info.trim().split(/\s+/)[0]?.toLowerCase() === 'mermaid') out.mermaid = first.content

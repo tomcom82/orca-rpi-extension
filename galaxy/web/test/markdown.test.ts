@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blocks, renderMarkdown } from '../src/markdown'
+import { blockAt, blocks, renderMarkdown } from '../src/markdown'
 
 const DOC = [
   '# 3D Artifact Viewer', // 1
@@ -91,5 +91,25 @@ describe('blocks', () => {
     expect(diagram).toMatchObject({ line: 3, mermaid: 'graph TD\n  A --> B\n' })
     expect(code!.mermaid).toBeUndefined()
     expect(code!.line).toBe(8)
+  })
+})
+
+describe('blockAt', () => {
+  const list = blocks(['', '# Title', '', 'A team runs agents', 'in many worktrees.', '', 'Last.'].join('\n'))
+  const at = (line: number) => blockAt(list, line)?.line
+
+  it('finds the block a line starts', () => {
+    expect([at(2), at(4), at(7)]).toEqual([2, 4, 7])
+  })
+
+  it('finds the block a line falls inside, and the one before a blank line', () => {
+    expect(at(5)).toBe(4)
+    expect(at(6)).toBe(4)
+    expect(at(99)).toBe(7)
+  })
+
+  it('finds no block for a line before the first one', () => {
+    expect(at(1)).toBeUndefined()
+    expect(blockAt([], 3)).toBeUndefined()
   })
 })

@@ -17,6 +17,8 @@ const comment = (id: string, state: CommentState): Comment => ({
   author: 'lead',
   createdAt: '2026-12-21T10:00:00Z',
   state,
+  removed: false,
+  quote: null,
 })
 
 beforeEach(() => {

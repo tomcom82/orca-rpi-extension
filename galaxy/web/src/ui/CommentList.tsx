@@ -1,12 +1,15 @@
 // The side panel while reading: every comment on the document with its state, newest first, and
-// Send review, which hands the drafts to RPI Runner. A comment whose line no longer starts a block
-// (the agent rewrote that part) stays listed as "paragraph changed". A comment not yet sent can be
-// edited or deleted until Send review is pressed; once sent it is the agent's to answer.
+// Send review, which hands the drafts to RPI Runner. Each comment quotes the block its line falls
+// in; the server moves that line when the agent revises the document. A comment whose paragraph was
+// deleted quotes the text it was written on, marked "removed"; one with no block and no stored quote
+// reads "paragraph changed". A comment not yet sent can be edited or deleted until Send review is
+// pressed; once sent it is the agent's to answer.
 import { useState } from 'preact/hooks'
 import type { CommentState, TaskView } from '@protocol'
 import { deleteComment, editComment, sendReview } from '../api'
 import { openPlanet, reader, readerBlocks, taskName } from '../state'
 import { CommentBox } from './CommentBox'
+import { blockAt } from '../markdown'
 import { blockElement } from './Reader'
 
 /** Chip class and words per state, as in the mockup. */
@@ -30,7 +33,6 @@ export function CommentList({ task, doc }: { task: TaskView; doc: string }) {
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const { text, comments } = reader.value
-  const byLine = new Map(readerBlocks.value.map((b) => [b.line, b]))
   const drafts = comments.filter((c) => c.state === 'draft')
 
   async function remove(commentId: string) {
@@ -65,18 +67,28 @@ export function CommentList({ task, doc }: { task: TaskView; doc: string }) {
       </div>
       {comments.length === 0 && <p class="hint">No comments yet.</p>}
       {[...comments].reverse().map((c) => {
-        const block = byLine.get(c.paragraphLine)
+        const block = blockAt(readerBlocks.value, c.paragraphLine)
         const [chip, words] = CHIP[c.state]
         return (
           <div
             key={c.id}
             class="cmt"
             data-comment={c.id}
-            onClick={() => blockElement(c.paragraphLine)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+            onClick={() => block && blockElement(block.line)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
           >
             <div class="quote">
               line {c.paragraphLine} ·{' '}
-              {block ? block.text : text === null ? '…' : <span class="changed">paragraph changed</span>}
+              {c.removed && c.quote ? (
+                <>
+                  {c.quote} <span class="changed">removed</span>
+                </>
+              ) : block ? (
+                block.text
+              ) : text === null ? (
+                '…'
+              ) : (
+                (c.quote ?? <span class="changed">paragraph changed</span>)
+              )}
             </div>
             {editing === c.id ? (
               // Clicks in the box must not scroll the reader.

@@ -124,12 +124,13 @@ async function reloadComments(taskId: string, doc: string): Promise<void> {
   setReaderComments(taskId, doc, await fetchComments(taskId, doc))
 }
 
-/** Saves a paragraph comment at once; it stays a draft until Send review. */
-export async function postComment(taskId: string, doc: string, paragraphLine: number, text: string): Promise<Comment> {
+/** Saves a paragraph comment at once; it stays a draft until Send review. `quote` is the block's
+ *  text, kept with the comment in case the agent deletes the paragraph. */
+export async function postComment(taskId: string, doc: string, paragraphLine: number, text: string, quote: string): Promise<Comment> {
   const response = await fetch(commentsUrl(taskId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ doc, paragraphLine, text }),
+    body: JSON.stringify({ doc, paragraphLine, text, quote }),
   })
   if (!response.ok) throw await failure(response, 'Could not save the comment')
   const comment = (await response.json()) as Comment
