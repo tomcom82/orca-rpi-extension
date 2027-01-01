@@ -11,6 +11,7 @@
 !galaxy/web/vite.config.ts
 !galaxy/web/tsconfig.json
 !galaxy/web/src
+!galaxy/web/public
 !galaxy/docs/package.json
 !galaxy/docs/tsconfig.json
 !galaxy/docs/.vitepress
